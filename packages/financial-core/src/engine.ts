@@ -1353,6 +1353,14 @@ export function createDemoEngine(seed = 7): { engine: ApexEngine; customerId: st
   engine.allocateToPackage(customer.id, 'balanced', 200_000, { idempotencyKey: 'seed-alloc-balanced' })
   engine.allocateToPackage(customer.id, 'growth', 250_000, { idempotencyKey: 'seed-alloc-growth' })
   engine.allocateToPackage(customer.id, 'income', 500_000, { idempotencyKey: 'seed-alloc-income' })
-  for (let i = 0; i < 3; i++) engine.market.advance()
+  engine.createContributionPlan(customer.id, 30_000, 'monthly')
+  const incomeAcct = engine.managedAccounts(customer.id).find((a) => a.packageId === 'income')
+  if (incomeAcct) engine.setDistributionPreference(customer.id, incomeAcct.id, 'reinvest')
+  engine.market.advance(3)
+  for (let i = 0; i < 4; i++) {
+    engine.runMonth(customer.id)
+    engine.declareDistributions(customer.id)
+  }
+  engine.runMonth(customer.id)
   return { engine, customerId: customer.id }
 }

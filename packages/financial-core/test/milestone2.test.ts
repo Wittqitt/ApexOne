@@ -231,6 +231,19 @@ describe('Apex Wealth', () => {
   })
 })
 
+describe('Demo seed', () => {
+  it('ships with distribution, fee and contribution history so every page has data', () => {
+    const { engine, customerId } = createDemoEngine()
+    expect(engine.listDistributions(customerId).length).toBeGreaterThanOrEqual(4)
+    expect(engine.listFees(customerId).length).toBeGreaterThanOrEqual(4)
+    expect(engine.contributionPlans(customerId)).toHaveLength(1)
+    expect(engine.overview(customerId).incomeAccruedMinor).toBeGreaterThan(0)
+    expect(engine.ledger.totalNet()).toBe(0)
+    const income = engine.listDistributions(customerId).find((d) => d.packageId === 'income')
+    expect(income?.method).toBe('reinvest')
+  })
+})
+
 describe('Ledger integrity across Milestone 2 flows', () => {
   it('keeps the ledger balanced through months, distributions and contributions', () => {
     const { engine, customerId } = createDemoEngine(21)
