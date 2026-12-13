@@ -15,12 +15,24 @@ export default function Fx() {
   const [stopLoss, setStopLoss] = useState('')
   const [takeProfit, setTakeProfit] = useState('')
   const [stopPositionId, setStopPositionId] = useState('')
+  const [pendingType, setPendingType] = useState<'limit' | 'stop'>('limit')
+  const [pendingTrigger, setPendingTrigger] = useState('')
+  const [pendingSide, setPendingSide] = useState<'long' | 'short'>('long')
+  const [trailPositionId, setTrailPositionId] = useState('')
+  const [trailBps, setTrailBps] = useState('150')
+  const [alertDirection, setAlertDirection] = useState<'above' | 'below'>('above')
+  const [alertLevel, setAlertLevel] = useState('')
 
   const pairs = engine.fxPairs()
   const valuation = engine.fxValuation(customerId)
   const alerts = engine.fxRiskAlerts(customerId)
   const positions = engine.fxPositions(customerId)
   const trades = engine.fxTrades(customerId)
+  const pending = engine.listFxPendingOrders(customerId)
+  const priceAlerts = engine.listPriceAlerts(customerId)
+  const sentiment = engine.fxSentiment(pairId)
+  const calendar = engine.economicCalendar()
+  const step = engine.marketStep()
 
   const act = (fn: () => void) => {
     try {
@@ -170,6 +182,9 @@ export default function Fx() {
                       <Button variant="ghost" onClick={() => setStopPositionId(p.id === stopPositionId ? '' : p.id)}>
                         Stops
                       </Button>
+                      <Button variant="ghost" onClick={() => setTrailPositionId(p.id === trailPositionId ? '' : p.id)}>
+                        Trail
+                      </Button>
                       <Button variant="danger" onClick={() => act(() => engine.closeFxPosition(customerId, p.id))}>
                         Close
                       </Button>
@@ -206,7 +221,211 @@ export default function Fx() {
             </Button>
           </div>
         )}
+        {trailPositionId && positions.some((p) => p.id === trailPositionId) && (
+          <div className="goal-form" style={{ marginTop: 12 }}>
+            <Field label="Trail distance (bps, 100 = 1%)">
+              <input type="number" min="1" value={trailBps} onChange={(e) => setTrailBps(e.target.value)} />
+            </Field>
+            <Button
+              variant="gold"
+              onClick={() => act(() => engine.setFxTrailingStop(customerId, trailPositionId, parseInt(trailBps, 10)))}
+            >
+              Set trailing stop
+            </Button>
+            <Button variant="ghost" onClick={() => act(() => engine.clearFxTrailingStop(customerId, trailPositionId))}>
+              Remove trailing stop
+            </Button>
+            <Button variant="ghost" onClick={() => setTrailPositionId('')}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </Card>
+
+      <Card title="Pending orders" subtitle="Limit and stop-entry orders rest until the market reaches your trigger">
+        <div className="goal-form">
+          <Field label="Pair">
+            <select value={pairId} onChange={(e) => setPairId(e.target.value)}>
+              {pairs.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Notional ($)">
+            <input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+          <Field label="Side">
+            <select value={pendingSide} onChange={(e) => setPendingSide(e.target.value as typeof pendingSide)}>
+              <option value="long">Long</option>
+              <option value="short">Short</option>
+            </select>
+          </Field>
+          <Field label="Order type">
+            <select value={pendingType} onChange={(e) => setPendingType(e.target.value as typeof pendingType)}>
+              <option value="limit">Limit — enter at or better</option>
+              <option value="stop">Stop — enter on breakout</option>
+            </select>
+          </Field>
+          <Field label={`Trigger price — current ${fmtPriceMilli(engine.fxPriceMilli(pairId))}`}>
+            <input type="number" step="0.0001" min="0.0001" value={pendingTrigger} onChange={(e) => setPendingTrigger(e.target.value)} placeholder={(engine.fxPriceMilli(pairId) / 1000).toFixed(4)} />
+          </Field>
+          <Button
+            onClick={() =>
+              act(() =>
+                engine.placeFxPendingOrder(customerId, pairId, pendingSide, toMinor(amount), {
+                  type: pendingType,
+                  triggerPrice: parseFloat(pendingTrigger),
+                  stopLossPrice: stopLoss ? parseFloat(stopLoss) : undefined,
+                  takeProfitPrice: takeProfit ? parseFloat(takeProfit) : undefined,
+                }),
+              )
+            }
+            disabled={!pendingTrigger || toMinor(amount) <= 0}
+          >
+            Place pending order
+          </Button>
+        </div>
+        {pending.length === 0 ? (
+          <p className="muted">No pending FX orders.</p>
+        ) : (
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Pair</th>
+                <th>Side</th>
+                <th>Type</th>
+                <th className="right">Notional</th>
+                <th className="right">Trigger</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {pending.map((o) => (
+                <tr key={o.id}>
+                  <td>{pairs.find((p) => p.id === o.pairId)?.name ?? o.pairId}</td>
+                  <td>
+                    <span className={`chip ${o.side === 'long' ? 'chip-cash' : 'chip-fee'}`}>{o.side}</span>
+                  </td>
+                  <td>{o.type}</td>
+                  <td className="right">{fmt(o.notionalMinor)}</td>
+                  <td className="right">{fmtPriceMilli(o.triggerPriceMilli)}</td>
+                  <td><span className="chip chip-contribution">{o.status}</span></td>
+                  <td className="right">
+                    {o.status === 'working' && (
+                      <Button variant="ghost" onClick={() => act(() => engine.cancelFxPendingOrder(customerId, o.id))}>
+                        Cancel
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      <div className="grid-2">
+        <Card title="Price alerts" subtitle="Get notified when a pair crosses your level">
+          <div className="goal-form">
+            <Field label="Pair">
+              <select value={pairId} onChange={(e) => setPairId(e.target.value)}>
+                {pairs.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Direction">
+              <select value={alertDirection} onChange={(e) => setAlertDirection(e.target.value as typeof alertDirection)}>
+                <option value="above">Rises above</option>
+                <option value="below">Falls below</option>
+              </select>
+            </Field>
+            <Field label="Level (price)">
+              <input type="number" step="0.0001" min="0.0001" value={alertLevel} onChange={(e) => setAlertLevel(e.target.value)} placeholder={(engine.fxPriceMilli(pairId) / 1000).toFixed(4)} />
+            </Field>
+            <Button
+              disabled={!alertLevel}
+              onClick={() =>
+                act(() => {
+                  engine.createPriceAlert(customerId, 'pair', pairId, alertDirection, parseFloat(alertLevel))
+                  setAlertLevel('')
+                })
+              }
+            >
+              Create alert
+            </Button>
+          </div>
+          {priceAlerts.length === 0 ? (
+            <p className="muted">No FX price alerts.</p>
+          ) : (
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Pair</th>
+                  <th>Condition</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {priceAlerts.map((a) => (
+                  <tr key={a.id}>
+                    <td>{pairs.find((p) => p.id === a.targetId)?.name ?? a.targetId}</td>
+                    <td className="muted small">{a.direction} ${a.level.toFixed(4)}</td>
+                    <td><span className={`chip ${a.status === 'active' ? 'chip-contribution' : 'chip-paid'}`}>{a.status}</span></td>
+                    <td className="right">
+                      {a.status === 'active' && (
+                        <Button variant="ghost" onClick={() => act(() => engine.cancelPriceAlert(customerId, a.id))}>
+                          Cancel
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+
+        <Card title="Market intelligence" subtitle={`Client positioning on ${selectedPair.name} · upcoming economic events`}>
+          <div className="stat-grid">
+            <Stat label="Clients long" value={`${sentiment.longPct}%`} tone={sentiment.longPct >= sentiment.shortPct ? 'pos' : 'neg'} sub={`${sentiment.sampleSize} accounts`} />
+            <Stat label="Clients short" value={`${sentiment.shortPct}%`} tone={sentiment.shortPct > sentiment.longPct ? 'pos' : 'neg'} sub="simulated positioning" />
+          </div>
+          <div style={{ display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', margin: '10px 0' }}>
+            <div style={{ flexBasis: `${sentiment.longPct}%`, background: 'var(--ok, #1a7f4b)' }} />
+            <div style={{ flexBasis: `${sentiment.shortPct}%`, background: '#b3403a' }} />
+          </div>
+          <p className="muted small">
+            Contrarian read: when positioning is heavily one-sided, the crowd is often exposed to a
+            squeeze — the same sentiment data retail FX platforms like tastyfx publish.
+          </p>
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Day</th>
+                <th>Event</th>
+                <th>Currency</th>
+                <th>Impact</th>
+              </tr>
+            </thead>
+            <tbody>
+              {calendar.map((ev) => (
+                <tr key={`${ev.step}-${ev.name}`}>
+                  <td className="muted">day {ev.step}</td>
+                  <td>{ev.name}</td>
+                  <td>{ev.currency}</td>
+                  <td>
+                    <span className={`chip ${ev.impact === 'high' ? 'chip-fee' : 'chip-cash'}`}>{ev.impact}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">Current simulated day: {step}. High-impact releases can move prices sharply in this simulator.</p>
+        </Card>
+      </div>
 
       <Card title="Trade history" subtitle="Every simulated FX open and close">
         {trades.length === 0 && <p className="muted">No FX trades yet.</p>}

@@ -13,13 +13,20 @@ export default function Brokerage() {
   const [amount, setAmount] = useState('1000')
   const [securityId, setSecurityId] = useState('useq')
   const [watchNew, setWatchNew] = useState('divg')
+  const [orderType, setOrderType] = useState<'market' | 'limit' | 'stop' | 'trailing-stop'>('market')
+  const [trigger, setTrigger] = useState('')
+  const [trailBps, setTrailBps] = useState('200')
+  const [timeInForce, setTimeInForce] = useState<'gtc' | 'gtd'>('gtc')
+  const [expiresIn, setExpiresIn] = useState('10')
 
   const balance = engine.brokerageBalance(customerId)
   const valuation = engine.brokerageValue(customerId)
   const positions = engine.brokeragePositions(customerId)
   const orders = engine.brokerageOrders(customerId)
+  const working = engine.pendingBrokerageOrders(customerId)
   const watchlist = engine.watchlist(customerId)
   const tradable = engine.tradableSecurities()
+  const step = engine.marketStep()
 
   const act = (fn: () => void) => {
     try {
@@ -65,7 +72,7 @@ export default function Brokerage() {
           <p className="muted small">Available in Apex Cash: {fmt(engine.balances(customerId).availableMinor)}</p>
         </Card>
 
-        <Card title="Trade ticket" subtitle="Simulated market orders at the current price">
+        <Card title="Trade ticket" subtitle="Market, limit, stop and trailing-stop orders">
           <div className="goal-form">
             <Field label="Security">
               <select value={securityId} onChange={(e) => setSecurityId(e.target.value)}>
@@ -79,16 +86,80 @@ export default function Brokerage() {
             <Field label="Amount ($)">
               <input type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </Field>
-            <Button onClick={() => act(() => engine.placeBrokerageOrder(customerId, 'buy', securityId, toMinor(amount)))}>
+            <Field label="Order type">
+              <select value={orderType} onChange={(e) => setOrderType(e.target.value as typeof orderType)}>
+                <option value="market">Market — fill now</option>
+                <option value="limit">Limit — fill at or better</option>
+                <option value="stop">Stop — trigger then market</option>
+                <option value="trailing-stop">Trailing stop — sell with trail</option>
+              </select>
+            </Field>
+            {orderType === 'limit' || orderType === 'stop' ? (
+              <Field label={`Trigger price ($) — current ${fmtPrice(engine.priceCents(securityId))}`}>
+                <input type="number" step="0.01" min="0.01" value={trigger} onChange={(e) => setTrigger(e.target.value)} placeholder={(engine.priceCents(securityId) / 100).toFixed(2)} />
+              </Field>
+            ) : null}
+            {orderType === 'trailing-stop' ? (
+              <Field label="Trail distance (bps, 100 = 1%)">
+                <input type="number" min="1" value={trailBps} onChange={(e) => setTrailBps(e.target.value)} />
+              </Field>
+            ) : null}
+            {orderType !== 'market' ? (
+              <Field label="Time in force">
+                <select value={timeInForce} onChange={(e) => setTimeInForce(e.target.value as typeof timeInForce)}>
+                  <option value="gtc">Good til cancelled</option>
+                  <option value="gtd">Good til date</option>
+                </select>
+              </Field>
+            ) : null}
+            {orderType !== 'market' && timeInForce === 'gtd' ? (
+              <Field label="Expires in (days)">
+                <input type="number" min="1" value={expiresIn} onChange={(e) => setExpiresIn(e.target.value)} />
+              </Field>
+            ) : null}
+            <Button
+              onClick={() =>
+                act(() => {
+                  if (orderType === 'market') {
+                    engine.placeBrokerageOrder(customerId, 'buy', securityId, toMinor(amount))
+                    return
+                  }
+                  engine.placePendingBrokerageOrder(customerId, 'buy', securityId, toMinor(amount), {
+                    type: orderType,
+                    ...(orderType !== 'trailing-stop' ? { triggerPrice: parseFloat(trigger) } : {}),
+                    ...(orderType === 'trailing-stop' ? { trailBps: parseInt(trailBps, 10) } : {}),
+                    timeInForce,
+                    ...(timeInForce === 'gtd' ? { expiresStep: step + parseInt(expiresIn, 10) } : {}),
+                  })
+                })}
+            >
               Buy
             </Button>
-            <Button variant="ghost" onClick={() => act(() => engine.placeBrokerageOrder(customerId, 'sell', securityId, toMinor(amount)))}>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                act(() => {
+                  if (orderType === 'market') {
+                    engine.placeBrokerageOrder(customerId, 'sell', securityId, toMinor(amount))
+                    return
+                  }
+                  engine.placePendingBrokerageOrder(customerId, 'sell', securityId, toMinor(amount), {
+                    type: orderType,
+                    ...(orderType !== 'trailing-stop' ? { triggerPrice: parseFloat(trigger) } : {}),
+                    ...(orderType === 'trailing-stop' ? { trailBps: parseInt(trailBps, 10) } : {}),
+                    timeInForce,
+                    ...(timeInForce === 'gtd' ? { expiresStep: step + parseInt(expiresIn, 10) } : {}),
+                  })
+                })}
+            >
               Sell
             </Button>
           </div>
           <p className="muted small">
-            Private-market sleeves are not tradable in the brokerage — they are only available inside managed
-            mandates.
+            Limit/stop orders rest until the market reaches your trigger (evaluated each simulated
+            day); trailing stops lock in gains by following the peak price down by your trail
+            distance. Private-market sleeves are not tradable in the brokerage — they are only
+            available inside managed mandates.
           </p>
         </Card>
       </div>
@@ -161,6 +232,50 @@ export default function Brokerage() {
                   <td className="right">{fmt(p.costMinor)}</td>
                   <td className="right">{fmt(p.valueMinor)}</td>
                   <td className={cls('right', p.unrealizedMinor >= 0 ? 'pos' : 'neg')}>{fmt(p.unrealizedMinor)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      <Card title="Working orders" subtitle="Resting limit, stop and trailing-stop orders">
+        {working.length === 0 && <p className="muted">No working orders.</p>}
+        {working.length > 0 && (
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Security</th>
+                <th>Side</th>
+                <th>Type</th>
+                <th className="right">Amount</th>
+                <th>Trigger</th>
+                <th>TIF</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {working.map((o) => (
+                <tr key={o.id}>
+                  <td>{SECURITIES.find((s) => s.id === o.securityId)?.name ?? o.securityId}</td>
+                  <td>
+                    <span className={`chip ${o.side === 'buy' ? 'chip-cash' : 'chip-fee'}`}>{o.side}</span>
+                  </td>
+                  <td>{o.type}</td>
+                  <td className="right">{fmt(o.amountMinor)}</td>
+                  <td className="muted">
+                    {o.type === 'trailing-stop' ? `trail ${o.trailBps} bps` : fmtPrice(o.triggerPriceCents ?? 0)}
+                  </td>
+                  <td className="muted">{o.timeInForce === 'gtd' ? `GTD day ${o.expiresStep}` : 'GTC'}</td>
+                  <td><span className="chip chip-contribution">{o.status}</span></td>
+                  <td className="right">
+                    {o.status === 'working' && (
+                      <Button variant="ghost" onClick={() => act(() => engine.cancelPendingBrokerageOrder(customerId, o.id))}>
+                        Cancel
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -8,14 +8,17 @@ const TYPE_LABELS: Record<string, string> = {
   traditional: 'Traditional IRA',
   roth: 'Roth IRA',
   sep: 'SEP IRA',
+  inherited: 'Inherited IRA',
 }
 
 export default function Retirement() {
   const { engine, customerId, bump } = useStore()
   const [error, setError] = useState('')
-  const [newType, setNewType] = useState<'traditional' | 'roth' | 'sep'>('roth')
+  const [newType, setNewType] = useState<'traditional' | 'roth' | 'sep' | 'inherited'>('roth')
   const [amount, setAmount] = useState('500')
   const [model, setModel] = useState<PackageCode>('balanced')
+  const [beneficiaries, setBeneficiaries] = useState<Record<string, string>>({})
+  const rmds = engine.retirementRmd(customerId)
 
   const accounts = engine.retirementAccounts(customerId)
   const contributions = engine.retirementContributions(customerId)
@@ -56,6 +59,7 @@ export default function Retirement() {
               <option value="traditional">Traditional IRA</option>
               <option value="roth">Roth IRA</option>
               <option value="sep">SEP IRA</option>
+              <option value="inherited">Inherited IRA</option>
             </select>
           </Field>
           <Button onClick={() => act(() => engine.openRetirementAccount(customerId, newType))}>
@@ -70,6 +74,48 @@ export default function Retirement() {
         </p>
       </Card>
       <ErrorText>{error}</ErrorText>
+
+      {rmds.some((r) => r.rmdRequiredMinor > 0) && (
+        <Card title="Required minimum distributions" subtitle="Roth IRAs are exempt; RMDs begin at age 73 (simulated IRS Uniform Lifetime Table)">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th className="right">Value</th>
+                <th className="right">RMD required</th>
+                <th className="right">Taken</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rmds.filter((r) => r.rmdRequiredMinor > 0).map((r) => (
+                <tr key={r.accountId}>
+                  <td>{TYPE_LABELS[r.type] ?? r.accountId}</td>
+                  <td className="right">{fmt(r.valueMinor)}</td>
+                  <td className="right">{fmt(r.rmdRequiredMinor)}</td>
+                  <td className="right">{fmt(r.rmdTakenMinor)}</td>
+                  <td className="right">
+                    <Button
+                      variant="ghost"
+                      disabled={r.rmdTakenMinor >= r.rmdRequiredMinor}
+                      onClick={() => act(() => engine.takeRmd(customerId, r.accountId, r.rmdRequiredMinor - r.rmdTakenMinor))}
+                    >
+                      Distribute remaining RMD
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">RMDs are paid from retirement cash — sell retirement holdings first if needed.</p>
+        </Card>
+      )}
+
+      {!rmds.some((r) => r.rmdRequiredMinor > 0) && rmds.some((r) => r.beneficiary == null) && (
+        <p className="muted small">
+          Naming a beneficiary on each IRA keeps retirement assets out of probate — manage it on each account card below.
+        </p>
+      )}
 
       {rollovers.length > 0 && (
         <Card title="Indirect rollovers" subtitle="60-day redeposit window — missed windows become taxable distributions">
@@ -136,6 +182,20 @@ export default function Retirement() {
               </Field>
               <Button onClick={() => act(() => engine.contributeRetirement(customerId, acct.id, toMinor(amount)))}>
                 Contribute
+              </Button>
+              <Field label="Beneficiary">
+                <input
+                  placeholder={acct.beneficiary ?? "None named"}
+                  value={beneficiaries[acct.id] ?? ''}
+                  onChange={(e) => setBeneficiaries({ ...beneficiaries, [acct.id]: e.target.value })}
+                />
+              </Field>
+              <Button
+                variant="ghost"
+                disabled={!beneficiaries[acct.id]?.trim() || beneficiaries[acct.id].trim() === acct.beneficiary}
+                onClick={() => act(() => engine.setRetirementBeneficiary(customerId, acct.id, beneficiaries[acct.id].trim()))}
+              >
+                Save beneficiary
               </Button>
               <Button variant="ghost" onClick={() => act(() => engine.contributeRetirement(customerId, acct.id, toMinor(amount), 'rollover'))}>
                 Record direct rollover

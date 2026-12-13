@@ -289,3 +289,27 @@ export const RETIREMENT_RULES = {
 } as const
 
 export const WITHDRAWAL_ARRIVAL_DAYS = 2
+
+export const CASH_SWEEP = {
+  apyBps: 200,
+} as const
+
+export const FUND_LIQUIDITY = {
+  windowCycleSteps: 90,
+  windowOpenSteps: 5,
+  repurchaseCapPct: 5,
+} as const
+
+export const RMD_DIVISORS: Record<number, number> = {
+  72: 27.4,
+  73: 26.5,
+  74: 25.5,
+  75: 24.6,
+  76: 23.7,
+  77: 22.9,
+  78: 22.0,
+  79: 21.1,
+  80: 20.2,
+}
+export const RMD_DEFAULT_DIVISOR = 27.4
+export const RMD_AGE = 73

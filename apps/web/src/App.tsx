@@ -13,6 +13,9 @@ import Retirement from './pages/Retirement.js'
 import Fx from './pages/Fx.js'
 import Activity from './pages/Activity.js'
 import Settings from './pages/Settings.js'
+import Home from './pages/Home.js'
+import Onboarding from './pages/Onboarding.js'
+import NotificationsBell from './NotificationsBell.js'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: '◧' },
@@ -66,6 +69,7 @@ function Shell() {
           <h1>{NAV.find((n) => n.id === route)?.label}</h1>
           <div className="topbar-right">
             <span className="chip chip-cash">Cash {fmt(b.availableMinor)}</span>
+            <NotificationsBell />
           </div>
         </header>
         {route === 'overview' && <Overview go={setRoute} />}
@@ -85,10 +89,17 @@ function Shell() {
   )
 }
 
+function AuthGate() {
+  const { status } = useStore()
+  if (status === 'active') return <Shell />
+  if (status === 'pending-review' || status === 'rejected') return <Onboarding />
+  return <Home />
+}
+
 export default function App() {
   return (
     <StoreProvider>
-      <Shell />
+      <AuthGate />
     </StoreProvider>
   )
 }

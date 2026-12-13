@@ -1,4 +1,4 @@
-import { CURRENCY_PAIRS, DEPOSIT_HOLD_DAYS, FUNDS, FX_RISK_LIMITS, JURISDICTIONS, MEMBERSHIP_PLANS, PACKAGES, RETIREMENT_RULES, SECURITIES, WITHDRAWAL_ARRIVAL_DAYS, fundById, packageById, pairById, securityById, type CurrencyPairDef, type PackageDefinition } from '@apex/config'
+import { CASH_SWEEP, CURRENCY_PAIRS, DEPOSIT_HOLD_DAYS, FUND_LIQUIDITY, FUNDS, FX_RISK_LIMITS, JURISDICTIONS, MEMBERSHIP_PLANS, PACKAGES, RETIREMENT_RULES, RMD_AGE, RMD_DEFAULT_DIVISOR, RMD_DIVISORS, SECURITIES, WITHDRAWAL_ARRIVAL_DAYS, fundById, packageById, pairById, securityById, type CurrencyPairDef, type PackageDefinition } from '@apex/config'
 import type {
   ContributionFrequency,
   DepositStatus,
@@ -28,7 +28,47 @@ export interface Customer {
   name: string
   email: string
   jurisdiction: string
+  status: 'pending-review' | 'active' | 'rejected'
+  dateOfBirth?: string
+  twoFactorEnabled: boolean
+  rejectionReason?: string
   createdAt: number
+}
+
+export interface OnboardingProfile {
+  name: string
+  email: string
+  dateOfBirth: string
+  address: string
+  citizenship: string
+  employmentStatus: string
+  annualIncomeMinor: Minor
+  investmentExperience: 'none' | 'limited' | 'extensive'
+  riskTolerance: 'conservative' | 'moderate' | 'aggressive'
+  objectives: string
+  documentType: string
+  ssnLast4: string
+}
+
+export interface AgreementRecord {
+  type: string
+  version: string
+  acceptedAt: number
+}
+
+export interface Notification {
+  id: string
+  customerId: string
+  title: string
+  body: string
+  read: boolean
+  createdAt: number
+}
+
+export interface ApplicationView {
+  customer: Customer
+  profile: OnboardingProfile
+  agreements: AgreementRecord[]
 }
 
 export interface DepositOp {
@@ -96,7 +136,94 @@ export interface FundOp {
 
 export type Op = DepositOp | WithdrawalOp | AllocationOp | RedemptionOp | FundOp
 
-export type RetirementAccountType = 'traditional' | 'roth' | 'sep'
+export type RetirementAccountType = 'traditional' | 'roth' | 'sep' | 'inherited'
+
+export interface PendingBrokerageOrder {
+  id: string
+  kind: 'pending-brokerage-order'
+  customerId: string
+  side: 'buy' | 'sell'
+  securityId: string
+  type: 'limit' | 'stop' | 'trailing-stop'
+  amountMinor: Minor
+  triggerPriceCents?: number
+  trailBps?: number
+  trailPeakCents?: number
+  timeInForce: 'gtc' | 'gtd'
+  expiresStep?: number
+  status: 'working' | 'filled' | 'cancelled' | 'expired' | 'rejected'
+  filledOrderId?: string
+  createdAt: number
+}
+
+export interface FxPendingOrder {
+  id: string
+  kind: 'fx-pending-order'
+  customerId: string
+  pairId: string
+  side: 'long' | 'short'
+  notionalMinor: Minor
+  type: 'limit' | 'stop'
+  triggerPriceMilli: number
+  stopLossMilli?: number | null
+  takeProfitMilli?: number | null
+  timeInForce: 'gtc' | 'gtd'
+  expiresStep?: number
+  status: 'working' | 'filled' | 'cancelled' | 'expired' | 'rejected'
+  createdAt: number
+}
+
+export interface PriceAlert {
+  id: string
+  kind: 'price-alert'
+  customerId: string
+  targetType: 'security' | 'pair'
+  targetId: string
+  direction: 'above' | 'below'
+  level: number
+  status: 'active' | 'triggered' | 'cancelled'
+  createdAt: number
+}
+
+export interface FxSentiment {
+  pairId: string
+  longPct: number
+  shortPct: number
+  sampleSize: number
+}
+
+export interface EconomicEvent {
+  step: number
+  name: string
+  currency: string
+  impact: 'high' | 'medium'
+}
+
+export interface MonthStatement extends MonthSummary {
+  id: string
+  customerId: string
+  createdAt: number
+}
+
+export interface RmdStatus {
+  accountId: string
+  type: RetirementAccountType
+  beneficiary?: string
+  valueMinor: Minor
+  rmdRequiredMinor: Minor
+  rmdTakenMinor: Minor
+  ownerAge: number | null
+}
+
+export interface FundLiquidityStatus {
+  windowOpen: boolean
+  nextWindowInSteps: number
+  closesInSteps: number
+  capPct: number
+  redeemedThisWindowMinor: Minor
+  capacityMinor: Minor | null
+  outstandingUnitsMicro: number
+}
 
 export interface BrokerageOrder {
   id: string
@@ -142,6 +269,9 @@ export interface RetirementAccount {
   type: RetirementAccountType
   lots: Lot[]
   fundingSource: 'contribution' | 'rollover'
+  beneficiary?: string
+  rmdTakenYear?: number
+  rmdTakenMinor?: Minor
   createdAt: number
 }
 
@@ -188,6 +318,8 @@ export interface FxPosition {
   marginMinor: Minor
   stopLossMilli: number | null
   takeProfitMilli: number | null
+  trailingStopBps?: number
+  trailPeakMilli?: number
   openedAtStep: number
   createdAt: number
 }
@@ -340,6 +472,9 @@ export interface MonthSummary {
   distributionsPaidMinor: Minor
   rolloversExpired: number
   brokerageSettledMinor: Minor
+  sweepInterestMinor: Minor
+  pendingOrdersFilled: number
+  alertsTriggered: number
 }
 
 export interface Lot {
@@ -446,7 +581,7 @@ function hashSeed(s: string): number {
 }
 
 export interface ApexState {
-  version: 1
+  version: 2
   market: { seed: number; step: number }
   ledger: { seq: number; entries: JournalEntry[] }
   seq: number
@@ -475,6 +610,15 @@ export interface ApexState {
   indirectRollovers: IndirectRolloverOp[]
   fxPositions: FxPosition[]
   fxTrades: FxTradeRecord[]
+  applications: [string, OnboardingProfile][]
+  agreements: [string, AgreementRecord[]][]
+  credentials: [string, string][]
+  notifications: Notification[]
+  pendingBrokerageOrders: PendingBrokerageOrder[]
+  fxPendingOrders: FxPendingOrder[]
+  priceAlerts: PriceAlert[]
+  fundRedemptionsByWindow: [number, Minor][]
+  statements: MonthStatement[]
 }
 
 export interface AnnualSummary {
@@ -523,6 +667,15 @@ export class ApexEngine {
   private indirectRollovers: IndirectRolloverOp[] = []
   private fxPositions_: FxPosition[] = []
   private fxTrades_: FxTradeRecord[] = []
+  private applications_ = new Map<string, OnboardingProfile>()
+  private agreements_ = new Map<string, AgreementRecord[]>()
+  private credentials_ = new Map<string, string>()
+  private notifications_: Notification[] = []
+  private pendingBrokerageOrders_: PendingBrokerageOrder[] = []
+  private fxPendingOrders_: FxPendingOrder[] = []
+  private priceAlerts_: PriceAlert[] = []
+  private fundRedemptionsByWindow_ = new Map<number, Minor>()
+  private statements_: MonthStatement[] = []
   private seq = 1
 
   private id(prefix: string): string {
@@ -558,11 +711,167 @@ export class ApexEngine {
       name,
       email,
       jurisdiction: 'US',
+      status: 'active',
+      twoFactorEnabled: false,
       createdAt: Date.now(),
     }
     this.customers.set(customer.id, customer)
     this.cashByCustomer.set(customer.id, this.id('cash'))
     return customer
+  }
+
+  submitApplication(profile: OnboardingProfile, password: string, agreements: string[]): Customer {
+    if (!profile.name.trim() || !profile.email.trim()) {
+      throw new ApexError('INVALID_AMOUNT', 'name and email are required')
+    }
+    if (profile.ssnLast4.length !== 4 || !/\d{4}/.test(profile.ssnLast4)) {
+      throw new ApexError('INVALID_AMOUNT', 'identity document requires the last 4 digits of the SSN')
+    }
+    if ([...this.customers.values()].some((c) => c.email === profile.email)) {
+      throw new ApexError('INVALID_STATE', 'an account with this email already exists')
+    }
+    if (password.length < 8) throw new ApexError('INVALID_AMOUNT', 'password must be at least 8 characters')
+    if (agreements.length === 0) throw new ApexError('INVALID_STATE', 'all agreements must be accepted')
+    const customer: Customer = {
+      id: this.id('cus'),
+      name: profile.name,
+      email: profile.email,
+      jurisdiction: profile.citizenship === 'US' ? 'US' : 'US',
+      status: 'pending-review',
+      dateOfBirth: profile.dateOfBirth,
+      twoFactorEnabled: false,
+      createdAt: Date.now(),
+    }
+    this.customers.set(customer.id, customer)
+    this.cashByCustomer.set(customer.id, this.id('cash'))
+    this.applications_.set(customer.id, profile)
+    this.agreements_.set(
+      customer.id,
+      agreements.map((type) => ({ type, version: '2025-prototype', acceptedAt: Date.now() })),
+    )
+    this.credentials_.set(profile.email, String(hashSeed(`pw:${profile.email}:${password}`)))
+    return customer
+  }
+
+  listApplications(): ApplicationView[] {
+    return [...this.customers.values()]
+      .filter((c) => c.status === 'pending-review')
+      .map((customer) => ({
+        customer,
+        profile: this.applications_.get(customer.id)!,
+        agreements: this.agreements_.get(customer.id) ?? [],
+      }))
+  }
+
+  application(customerId: string): ApplicationView | undefined {
+    const customer = this.customers.get(customerId)
+    if (!customer || customer.status === 'active') return undefined
+    return {
+      customer,
+      profile: this.applications_.get(customerId) ?? {
+        name: customer.name,
+        email: customer.email,
+        dateOfBirth: customer.dateOfBirth ?? '',
+        address: '',
+        citizenship: customer.jurisdiction,
+        employmentStatus: '',
+        annualIncomeMinor: 0,
+        investmentExperience: 'none',
+        riskTolerance: 'moderate',
+        objectives: '',
+        documentType: '',
+        ssnLast4: '0000',
+      },
+      agreements: this.agreements_.get(customerId) ?? [],
+    }
+  }
+
+  approveApplication(customerId: string): Customer {
+    const customer = this.customer(customerId)
+    if (customer.status !== 'pending-review') {
+      throw new ApexError('INVALID_STATE', `application is ${customer.status}`)
+    }
+    customer.status = 'active'
+    const profile = this.applications_.get(customerId)
+    if (profile) {
+      this.updateProfile(customerId, {
+        monthlyIncomeMinor: Math.round(profile.annualIncomeMinor / 12),
+        riskTolerance: profile.riskTolerance,
+      })
+    }
+    this.notify(
+      customerId,
+      'Account approved',
+      'Welcome to Apex One — your account is open. Fund your Apex Cash to get started.',
+    )
+    return customer
+  }
+
+  rejectApplication(customerId: string, reason: string): Customer {
+    const customer = this.customer(customerId)
+    if (customer.status !== 'pending-review') {
+      throw new ApexError('INVALID_STATE', `application is ${customer.status}`)
+    }
+    customer.status = 'rejected'
+    customer.rejectionReason = reason
+    this.notify(customerId, 'Application declined', reason)
+    return customer
+  }
+
+  setCredentials(customerId: string, password: string): void {
+    const customer = this.customer(customerId)
+    if (password.length < 8) throw new ApexError('INVALID_AMOUNT', 'password must be at least 8 characters')
+    this.credentials_.set(customer.email, String(hashSeed(`pw:${customer.email}:${password}`)))
+  }
+
+  authenticate(email: string, password: string, totpCode?: string): Customer {
+    const customer = [...this.customers.values()].find((c) => c.email === email)
+    if (!customer) throw new ApexError('NOT_OWNER', 'invalid email or password')
+    if (this.credentials_.get(email) !== String(hashSeed(`pw:${email}:${password}`))) {
+      throw new ApexError('NOT_OWNER', 'invalid email or password')
+    }
+    if (customer.twoFactorEnabled) {
+      if (!totpCode || !/^\d{6}$/.test(totpCode)) {
+        throw new ApexError('NOT_OWNER', 'enter the 6-digit code from your authenticator app')
+      }
+    }
+    if (customer.status !== 'active') {
+      throw new ApexError('INVALID_STATE', customer.status === 'pending-review' ? 'your application is still under review' : 'your application was declined')
+    }
+    return customer
+  }
+
+  setTwoFactor(customerId: string, enabled: boolean): void {
+    this.customer(customerId).twoFactorEnabled = enabled
+  }
+
+  notify(customerId: string, title: string, body: string): void {
+    if (!this.customers.has(customerId)) return
+    this.notifications_.push({
+      id: this.id('ntf'),
+      customerId,
+      title,
+      body,
+      read: false,
+      createdAt: Date.now(),
+    })
+  }
+
+  listNotifications(customerId: string): Notification[] {
+    this.assertCustomer(customerId)
+    return this.notifications_
+      .filter((n) => n.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  unreadNotifications(customerId: string): number {
+    return this.listNotifications(customerId).filter((n) => !n.read).length
+  }
+
+  markNotificationsRead(customerId: string): void {
+    for (const n of this.notifications_) {
+      if (n.customerId === customerId) n.read = true
+    }
   }
 
   customer(customerId: string): Customer {
@@ -732,6 +1041,10 @@ export class ApexEngine {
 
   priceCents(securityId: string): number {
     return this.market.priceCents(securityId)
+  }
+
+  marketStep(): number {
+    return this.market.currentStep()
   }
 
   package(id: PackageCode): PackageDefinition {
@@ -1008,6 +1321,32 @@ export class ApexEngine {
     return op
   }
 
+  fundUnitsOutstanding(): number {
+    return [...this.fundPositions.values()].reduce((s, p) => s + p.unitsMicro, 0)
+  }
+
+  fundLiquidity(): FundLiquidityStatus {
+    const step = this.market.currentStep()
+    const cycle = FUND_LIQUIDITY.windowCycleSteps
+    const open = FUND_LIQUIDITY.windowOpenSteps
+    const within = step % cycle
+    const windowIndex = Math.floor(step / cycle)
+    const windowOpen = within < open
+    const navCents = Math.round(fundById('aef').nav * 100)
+    const outstandingValue = scaledValue(this.fundUnitsOutstanding(), navCents)
+    const redeemedThisWindowMinor = this.fundRedemptionsByWindow_.get(windowIndex) ?? 0
+    const capacityMinor = Math.max(0, Math.round((outstandingValue * FUND_LIQUIDITY.repurchaseCapPct) / 100) - redeemedThisWindowMinor)
+    return {
+      windowOpen,
+      nextWindowInSteps: windowOpen ? 0 : cycle - within,
+      closesInSteps: windowOpen ? open - within : 0,
+      capPct: FUND_LIQUIDITY.repurchaseCapPct,
+      redeemedThisWindowMinor,
+      capacityMinor,
+      outstandingUnitsMicro: this.fundUnitsOutstanding(),
+    }
+  }
+
   redeemFromFund(customerId: string, amountMinor: Minor, opts: IdempotencyOptions = {}): FundOp {
     this.assertCustomer(customerId)
     assertInt(amountMinor, 'redemption amount')
@@ -1015,6 +1354,13 @@ export class ApexEngine {
     if (opts.idempotencyKey) {
       const existing = this.opByKey.get(opts.idempotencyKey)
       if (existing) return existing as FundOp
+    }
+    const liquidity = this.fundLiquidity()
+    if (!liquidity.windowOpen) {
+      throw new ApexError('INVALID_STATE', `${fundById('aef').name} repurchases are only accepted during quarterly liquidity windows — next window opens in ${liquidity.nextWindowInSteps} days`)
+    }
+    if (liquidity.capacityMinor != null && amountMinor > liquidity.capacityMinor) {
+      throw new ApexError('INSUFFICIENT_LIQUIDITY', `quarterly repurchase capacity is ${liquidity.capacityMinor} (${liquidity.capPct}% cap on outstanding shares); ${liquidity.redeemedThisWindowMinor} already requested this window`)
     }
     const fund = fundById('aef')
     const position = this.fundPositions.get(`${customerId}:${fund.id}`)
@@ -1042,6 +1388,8 @@ export class ApexEngine {
     })
     position.unitsMicro -= sellUnits
     position.costMinor -= costSold
+    const windowIndex = Math.floor(this.market.currentStep() / FUND_LIQUIDITY.windowCycleSteps)
+    this.fundRedemptionsByWindow_.set(windowIndex, (this.fundRedemptionsByWindow_.get(windowIndex) ?? 0) + proceeds)
     const op: FundOp = {
       id: this.id('fred'),
       kind: 'fund-redemption',
@@ -1152,9 +1500,428 @@ export class ApexEngine {
       .slice(0, limit)
   }
 
+  placePendingBrokerageOrder(
+    customerId: string,
+    side: 'buy' | 'sell',
+    securityId: string,
+    amountMinor: Minor,
+    opts: {
+      type: 'limit' | 'stop' | 'trailing-stop'
+      triggerPrice?: number
+      trailBps?: number
+      timeInForce?: 'gtc' | 'gtd'
+      expiresStep?: number
+      idempotencyKey?: string
+    },
+  ): PendingBrokerageOrder {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'order amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'order amount must be positive')
+    const security = SECURITIES.find((s) => s.id === securityId)
+    if (!security) throw new ApexError('NOT_FOUND', `unknown security ${securityId}`)
+    if (!security.liquid) throw new ApexError('INVALID_STATE', `${security.name} is not tradable in the brokerage`)
+    if (opts.type === 'trailing-stop' && side !== 'sell') {
+      throw new ApexError('INVALID_AMOUNT', 'trailing stops apply to sell orders')
+    }
+    if (opts.type !== 'trailing-stop' && !(opts.triggerPrice != null && opts.triggerPrice > 0)) {
+      throw new ApexError('INVALID_AMOUNT', 'a positive trigger price is required')
+    }
+    if (opts.type === 'trailing-stop' && !(opts.trailBps != null && opts.trailBps > 0)) {
+      throw new ApexError('INVALID_AMOUNT', 'a positive trail distance (bps) is required')
+    }
+    const step = this.market.currentStep()
+    if (opts.timeInForce === 'gtd' && !(opts.expiresStep != null && opts.expiresStep > step)) {
+      throw new ApexError('INVALID_AMOUNT', 'good-til-date orders need a future expiry step')
+    }
+    if (side === 'buy') {
+      const cash = this.ledger.balance(this.acc.brokerageCash(customerId))
+      if (amountMinor > cash) throw new ApexError('INSUFFICIENT_FUNDS', `brokerage cash ${cash} is less than ${amountMinor}`)
+    } else {
+      const priceCents = this.market.priceCents(securityId)
+      const held = this.brokerageLotList(customerId)
+        .filter((l) => l.securityId === securityId && l.unitsMicro > 0)
+        .reduce((s, l) => s + scaledValue(l.unitsMicro, priceCents), 0)
+      if (amountMinor > held) throw new ApexError('INSUFFICIENT_FUNDS', `position value ${held} is less than ${amountMinor}`)
+    }
+    const priceCents = this.market.priceCents(securityId)
+    const order: PendingBrokerageOrder = {
+      id: this.id('pbord'),
+      kind: 'pending-brokerage-order',
+      customerId,
+      side,
+      securityId,
+      type: opts.type,
+      amountMinor,
+      ...(opts.type === 'trailing-stop'
+        ? { trailBps: opts.trailBps, trailPeakCents: priceCents }
+        : { triggerPriceCents: Math.round(opts.triggerPrice! * 100) }),
+      timeInForce: opts.timeInForce ?? 'gtc',
+      ...(opts.timeInForce === 'gtd' ? { expiresStep: opts.expiresStep } : {}),
+      status: 'working',
+      createdAt: Date.now(),
+    }
+    this.pendingBrokerageOrders_.push(order)
+    return order
+  }
+
+  pendingBrokerageOrders(customerId: string): PendingBrokerageOrder[] {
+    this.assertCustomer(customerId)
+    return this.pendingBrokerageOrders_
+      .filter((o) => o.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  cancelPendingBrokerageOrder(customerId: string, orderId: string): PendingBrokerageOrder {
+    const order = this.pendingBrokerageOrders_.find((o) => o.id === orderId && o.customerId === customerId)
+    if (!order) throw new ApexError('NOT_FOUND', `pending order ${orderId} not found`)
+    if (order.status !== 'working') throw new ApexError('INVALID_STATE', `order is ${order.status}`)
+    order.status = 'cancelled'
+    return order
+  }
+
+  evaluateBrokerageOrders(customerId: string): PendingBrokerageOrder[] {
+    this.assertCustomer(customerId)
+    const step = this.market.currentStep()
+    const resolved: PendingBrokerageOrder[] = []
+    for (const order of this.pendingBrokerageOrders_) {
+      if (order.customerId !== customerId || order.status !== 'working') continue
+      if (order.timeInForce === 'gtd' && order.expiresStep != null && step >= order.expiresStep) {
+        order.status = 'expired'
+        this.notify(customerId, 'Order expired', `${order.type} order for ${securityById(order.securityId)?.name ?? order.securityId} reached its expiry date unfilled.`)
+        resolved.push(order)
+        continue
+      }
+      const priceCents = this.market.priceCents(order.securityId)
+      let shouldFill = false
+      if (order.type === 'trailing-stop') {
+        order.trailPeakCents = Math.max(order.trailPeakCents ?? priceCents, priceCents)
+        const trigger = Math.round((order.trailPeakCents ?? priceCents) * (1 - (order.trailBps ?? 0) / 10_000))
+        shouldFill = priceCents <= trigger
+      } else if (order.side === 'buy') {
+        shouldFill = order.type === 'limit' ? priceCents <= order.triggerPriceCents! : priceCents >= order.triggerPriceCents!
+      } else {
+        shouldFill = order.type === 'limit' ? priceCents >= order.triggerPriceCents! : priceCents <= order.triggerPriceCents!
+      }
+      if (!shouldFill) continue
+      try {
+        const filled = this.placeBrokerageOrder(customerId, order.side, order.securityId, order.amountMinor, {
+          idempotencyKey: `pbo:${order.id}:fill`,
+        })
+        order.status = 'filled'
+        order.filledOrderId = filled.id
+        this.notify(
+          customerId,
+          `${order.type === 'trailing-stop' ? 'Trailing stop' : order.type === 'limit' ? 'Limit' : 'Stop'} order filled`,
+          `${order.side === 'buy' ? 'Bought' : 'Sold'} ${securityById(order.securityId)?.name ?? order.securityId} at $${(priceCents / 100).toFixed(2)}.`,
+        )
+      } catch {
+        order.status = 'rejected'
+        this.notify(customerId, 'Order could not be filled', `Insufficient ${order.side === 'buy' ? 'brokerage cash' : 'shares'} when the trigger was reached.`)
+      }
+      resolved.push(order)
+    }
+    return resolved
+  }
+
+  placeFxPendingOrder(
+    customerId: string,
+    pairId: string,
+    side: 'long' | 'short',
+    notionalMinor: Minor,
+    opts: {
+      type: 'limit' | 'stop'
+      triggerPrice: number
+      stopLossPrice?: number | null
+      takeProfitPrice?: number | null
+      timeInForce?: 'gtc' | 'gtd'
+      expiresStep?: number
+      idempotencyKey?: string
+    },
+  ): FxPendingOrder {
+    this.assertCustomer(customerId)
+    const pair = CURRENCY_PAIRS.find((p) => p.id === pairId)
+    if (!pair) throw new ApexError('NOT_FOUND', `unknown currency pair ${pairId}`)
+    if (side !== 'long' && side !== 'short') throw new ApexError('INVALID_AMOUNT', 'side must be long or short')
+    assertInt(notionalMinor, 'FX notional')
+    if (notionalMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'FX notional must be positive')
+    if (!(opts.triggerPrice > 0)) throw new ApexError('INVALID_AMOUNT', 'a positive trigger price is required')
+    const step = this.market.currentStep()
+    if (opts.timeInForce === 'gtd' && !(opts.expiresStep != null && opts.expiresStep > step)) {
+      throw new ApexError('INVALID_AMOUNT', 'good-til-date orders need a future expiry step')
+    }
+    const order: FxPendingOrder = {
+      id: this.id('fxpo'),
+      kind: 'fx-pending-order',
+      customerId,
+      pairId,
+      side,
+      notionalMinor,
+      type: opts.type,
+      triggerPriceMilli: Math.round(opts.triggerPrice * 1000),
+      stopLossMilli: opts.stopLossPrice != null ? Math.round(opts.stopLossPrice * 1000) : null,
+      takeProfitMilli: opts.takeProfitPrice != null ? Math.round(opts.takeProfitPrice * 1000) : null,
+      timeInForce: opts.timeInForce ?? 'gtc',
+      ...(opts.timeInForce === 'gtd' ? { expiresStep: opts.expiresStep } : {}),
+      status: 'working',
+      createdAt: Date.now(),
+    }
+    this.fxPendingOrders_.push(order)
+    return order
+  }
+
+  listFxPendingOrders(customerId: string): FxPendingOrder[] {
+    this.assertCustomer(customerId)
+    return this.fxPendingOrders_
+      .filter((o) => o.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  cancelFxPendingOrder(customerId: string, orderId: string): FxPendingOrder {
+    const order = this.fxPendingOrders_.find((o) => o.id === orderId && o.customerId === customerId)
+    if (!order) throw new ApexError('NOT_FOUND', `pending order ${orderId} not found`)
+    if (order.status !== 'working') throw new ApexError('INVALID_STATE', `order is ${order.status}`)
+    order.status = 'cancelled'
+    return order
+  }
+
+  evaluateFxPendingOrders(customerId: string): FxPendingOrder[] {
+    this.assertCustomer(customerId)
+    const step = this.market.currentStep()
+    const resolved: FxPendingOrder[] = []
+    for (const order of this.fxPendingOrders_) {
+      if (order.customerId !== customerId || order.status !== 'working') continue
+      if (order.timeInForce === 'gtd' && order.expiresStep != null && step >= order.expiresStep) {
+        order.status = 'expired'
+        this.notify(customerId, 'FX order expired', `${pairById(order.pairId).name} ${order.type} order reached its expiry unfilled.`)
+        resolved.push(order)
+        continue
+      }
+      const priceMilli = this.market.fxPriceMilli(order.pairId)
+      const shouldFill =
+        order.side === 'long'
+          ? order.type === 'limit'
+            ? priceMilli <= order.triggerPriceMilli
+            : priceMilli >= order.triggerPriceMilli
+          : order.type === 'limit'
+            ? priceMilli >= order.triggerPriceMilli
+            : priceMilli <= order.triggerPriceMilli
+      if (!shouldFill) continue
+      try {
+        this.openFxPosition(customerId, order.pairId, order.side, order.notionalMinor, {
+          idempotencyKey: `fxpo:${order.id}:fill`,
+          ...(order.stopLossMilli != null ? { stopLossPrice: order.stopLossMilli / 1000 } : {}),
+          ...(order.takeProfitMilli != null ? { takeProfitPrice: order.takeProfitMilli / 1000 } : {}),
+        })
+        order.status = 'filled'
+        this.notify(
+          customerId,
+          `FX ${order.type} order filled`,
+          `Opened ${order.side} ${pairById(order.pairId).name} at $${(priceMilli / 1000).toFixed(4)}.`,
+        )
+      } catch {
+        order.status = 'rejected'
+        this.notify(customerId, 'FX order could not be filled', 'Insufficient margin or margin level below the margin-call threshold when the trigger was reached.')
+      }
+      resolved.push(order)
+    }
+    return resolved
+  }
+
+  modifyFxPosition(
+    customerId: string,
+    positionId: string,
+    opts: { stopLossPrice?: number | null; takeProfitPrice?: number | null },
+  ): FxPosition {
+    const position = this.fxPositions_.find((p) => p.id === positionId && p.customerId === customerId)
+    if (!position) throw new ApexError('NOT_FOUND', `FX position ${positionId} not found`)
+    if (opts.stopLossPrice !== undefined) position.stopLossMilli = opts.stopLossPrice == null ? null : Math.round(opts.stopLossPrice * 1000)
+    if (opts.takeProfitPrice !== undefined) position.takeProfitMilli = opts.takeProfitPrice == null ? null : Math.round(opts.takeProfitPrice * 1000)
+    return position
+  }
+
+  setFxTrailingStop(customerId: string, positionId: string, trailBps: number): FxPosition {
+    const position = this.fxPositions_.find((p) => p.id === positionId && p.customerId === customerId)
+    if (!position) throw new ApexError('NOT_FOUND', `FX position ${positionId} not found`)
+    if (!(trailBps > 0)) throw new ApexError('INVALID_AMOUNT', 'trail distance must be positive')
+    position.trailingStopBps = trailBps
+    position.trailPeakMilli = this.market.fxPriceMilli(position.pairId)
+    return position
+  }
+
+  clearFxTrailingStop(customerId: string, positionId: string): FxPosition {
+    const position = this.fxPositions_.find((p) => p.id === positionId && p.customerId === customerId)
+    if (!position) throw new ApexError('NOT_FOUND', `FX position ${positionId} not found`)
+    position.trailingStopBps = undefined
+    position.trailPeakMilli = undefined
+    return position
+  }
+
+  createPriceAlert(
+    customerId: string,
+    targetType: 'security' | 'pair',
+    targetId: string,
+    direction: 'above' | 'below',
+    level: number,
+  ): PriceAlert {
+    this.assertCustomer(customerId)
+    if (targetType === 'security' && !SECURITIES.some((s) => s.id === targetId)) {
+      throw new ApexError('NOT_FOUND', `unknown security ${targetId}`)
+    }
+    if (targetType === 'pair' && !CURRENCY_PAIRS.some((p) => p.id === targetId)) {
+      throw new ApexError('NOT_FOUND', `unknown currency pair ${targetId}`)
+    }
+    if (!(level > 0)) throw new ApexError('INVALID_AMOUNT', 'alert level must be positive')
+    const alert: PriceAlert = {
+      id: this.id('alrt'),
+      kind: 'price-alert',
+      customerId,
+      targetType,
+      targetId,
+      direction,
+      level,
+      status: 'active',
+      createdAt: Date.now(),
+    }
+    this.priceAlerts_.push(alert)
+    return alert
+  }
+
+  listPriceAlerts(customerId: string): PriceAlert[] {
+    this.assertCustomer(customerId)
+    return this.priceAlerts_
+      .filter((a) => a.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  cancelPriceAlert(customerId: string, alertId: string): PriceAlert {
+    const alert = this.priceAlerts_.find((a) => a.id === alertId && a.customerId === customerId)
+    if (!alert) throw new ApexError('NOT_FOUND', `alert ${alertId} not found`)
+    if (alert.status !== 'active') throw new ApexError('INVALID_STATE', `alert is ${alert.status}`)
+    alert.status = 'cancelled'
+    return alert
+  }
+
+  evaluateAlerts(): PriceAlert[] {
+    const triggered: PriceAlert[] = []
+    for (const alert of this.priceAlerts_) {
+      if (alert.status !== 'active') continue
+      const price =
+        alert.targetType === 'security'
+          ? this.market.priceCents(alert.targetId) / 100
+          : this.market.fxPriceMilli(alert.targetId) / 1000
+      const hit = alert.direction === 'above' ? price >= alert.level : price <= alert.level
+      if (!hit) continue
+      alert.status = 'triggered'
+      const name = alert.targetType === 'security' ? securityById(alert.targetId)?.name ?? alert.targetId : pairById(alert.targetId).name
+      this.notify(alert.customerId, 'Price alert triggered', `${name} is ${alert.direction === 'above' ? 'at or above' : 'at or below'} $${price.toFixed(alert.targetType === 'pair' ? 4 : 2)} (alert level $${alert.level.toFixed(alert.targetType === 'pair' ? 4 : 2)}).`)
+      triggered.push(alert)
+    }
+    return triggered
+  }
+
+  fxSentiment(pairId: string): FxSentiment {
+    const positions = this.fxPositions_.filter((p) => p.pairId === pairId)
+    const realLong = positions.filter((p) => p.side === 'long').length
+    const realShort = positions.length - realLong
+    const step = this.market.currentStep()
+    const base = 35 + (hashSeed(`${pairId}:${Math.floor(step / 7)}`) % 31)
+    const pull = positions.length > 0 ? Math.round(((realLong - realShort) / positions.length) * 25) : 0
+    const longPct = Math.min(99, Math.max(1, base + pull))
+    return { pairId, longPct, shortPct: 100 - longPct, sampleSize: 1200 + (hashSeed(pairId) % 800) }
+  }
+
+  economicCalendar(): EconomicEvent[] {
+    const names = [
+      { name: 'US Non-Farm Payrolls', currency: 'USD', impact: 'high' as const },
+      { name: 'US CPI (YoY)', currency: 'USD', impact: 'high' as const },
+      { name: 'FOMC Rate Decision', currency: 'USD', impact: 'high' as const },
+      { name: 'US Retail Sales', currency: 'USD', impact: 'medium' as const },
+      { name: 'US GDP (Quarterly)', currency: 'USD', impact: 'high' as const },
+      { name: 'Initial Jobless Claims', currency: 'USD', impact: 'medium' as const },
+    ]
+    const step = this.market.currentStep()
+    const first = Math.floor(step / 21) * 21 + 21
+    return Array.from({ length: 6 }, (_, k) => {
+      const eventStep = first + k * 21
+      return { step: eventStep, ...names[(eventStep / 21) % names.length] }
+    })
+  }
+
+  listStatements(customerId: string): MonthStatement[] {
+    this.assertCustomer(customerId)
+    return this.statements_
+      .filter((s) => s.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  setRetirementBeneficiary(customerId: string, accountId: string, beneficiary: string): RetirementAccount {
+    const acct = this.retirementAccount(accountId, customerId)
+    if (!beneficiary.trim()) throw new ApexError('INVALID_AMOUNT', 'beneficiary name is required')
+    acct.beneficiary = beneficiary.trim()
+    return acct
+  }
+
+  retirementRmd(customerId: string): RmdStatus[] {
+    this.assertCustomer(customerId)
+    const customer = this.customer(customerId)
+    const age = customer.dateOfBirth ? Math.floor((Date.now() - new Date(customer.dateOfBirth).getTime()) / (365.25 * 24 * 3600 * 1000)) : null
+    const year = new Date().getFullYear()
+    return this.retirementAccounts(customerId).map((acct) => {
+      const valueMinor = this.retirementValue(acct.id, customerId).totalMinor
+      const rmdRequiredMinor =
+        age != null && age >= RMD_AGE && acct.type !== 'roth' && valueMinor > 0
+          ? Math.round(valueMinor / (RMD_DIVISORS[Math.min(age, 80)] ?? RMD_DEFAULT_DIVISOR))
+          : 0
+      const rmdTakenMinor = acct.rmdTakenYear === year ? acct.rmdTakenMinor ?? 0 : 0
+      return { accountId: acct.id, type: acct.type, beneficiary: acct.beneficiary, valueMinor, rmdRequiredMinor, rmdTakenMinor, ownerAge: age }
+    })
+  }
+
+  takeRmd(customerId: string, accountId: string, amountMinor: Minor): RetirementContribution {
+    const acct = this.retirementAccount(accountId, customerId)
+    assertInt(amountMinor, 'RMD amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'RMD amount must be positive')
+    const status = this.retirementRmd(customerId).find((r) => r.accountId === accountId)
+    if (!status || status.rmdRequiredMinor <= 0) {
+      throw new ApexError('INVALID_STATE', 'no RMD is currently required for this account')
+    }
+    if (status.rmdTakenMinor + amountMinor > status.rmdRequiredMinor) {
+      throw new ApexError('INVALID_AMOUNT', `remaining RMD for this year is ${status.rmdRequiredMinor - status.rmdTakenMinor}`)
+    }
+    const cash = this.ledger.balance(this.acc.retirementCash(acct.id))
+    if (amountMinor > cash) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `retirement cash ${cash} is less than ${amountMinor} — sell retirement investments first`)
+    }
+    const cashId = this.cashAccountId(customerId)
+    this.ledger.post({
+      description: `Required minimum distribution (${acct.type})`,
+      lines: [
+        { accountId: this.acc.cashAvailable(cashId), amountMinor },
+        { accountId: this.acc.retirementCash(acct.id), amountMinor: -amountMinor },
+      ],
+    })
+    const year = new Date().getFullYear()
+    if (acct.rmdTakenYear !== year) {
+      acct.rmdTakenYear = year
+      acct.rmdTakenMinor = 0
+    }
+    acct.rmdTakenMinor = (acct.rmdTakenMinor ?? 0) + amountMinor
+    this.notify(customerId, 'RMD distributed', `A required minimum distribution of ${fmtUsd(amountMinor)} was moved to Apex Cash.`)
+    return {
+      id: this.id('rcn'),
+      kind: 'retirement-contribution',
+      accountId,
+      customerId,
+      amountMinor: -amountMinor,
+      source: 'contribution',
+      step: this.market.currentStep(),
+      createdAt: Date.now(),
+    }
+  }
+
   exportState(): ApexState {
     return {
-      version: 1,
+      version: 2,
       market: this.market.exportState(),
       ledger: this.ledger.exportState(),
       seq: this.seq,
@@ -1183,11 +1950,20 @@ export class ApexEngine {
       indirectRollovers: [...this.indirectRollovers],
       fxPositions: [...this.fxPositions_],
       fxTrades: [...this.fxTrades_],
+      applications: [...this.applications_.entries()],
+      agreements: [...this.agreements_.entries()],
+      credentials: [...this.credentials_.entries()],
+      notifications: [...this.notifications_],
+      pendingBrokerageOrders: [...this.pendingBrokerageOrders_],
+      fxPendingOrders: [...this.fxPendingOrders_],
+      priceAlerts: [...this.priceAlerts_],
+      fundRedemptionsByWindow: [...this.fundRedemptionsByWindow_.entries()],
+      statements: [...this.statements_],
     }
   }
 
   static fromState(state: ApexState): ApexEngine {
-    if (state.version !== 1) {
+    if (state.version !== 2) {
       throw new ApexError('INVALID_STATE', `unsupported snapshot version ${state.version}`)
     }
     const engine = new ApexEngine(state.market.seed)
@@ -1222,6 +1998,15 @@ export class ApexEngine {
     engine.indirectRollovers = [...state.indirectRollovers]
     engine.fxPositions_ = [...state.fxPositions]
     engine.fxTrades_ = [...state.fxTrades]
+    for (const [k, v] of state.applications ?? []) engine.applications_.set(k, v)
+    for (const [k, v] of state.agreements ?? []) engine.agreements_.set(k, v)
+    for (const [k, v] of state.credentials ?? []) engine.credentials_.set(k, v)
+    engine.notifications_ = [...(state.notifications ?? [])]
+    engine.pendingBrokerageOrders_ = [...(state.pendingBrokerageOrders ?? [])]
+    engine.fxPendingOrders_ = [...(state.fxPendingOrders ?? [])]
+    engine.priceAlerts_ = [...(state.priceAlerts ?? [])]
+    for (const [k, v] of state.fundRedemptionsByWindow ?? []) engine.fundRedemptionsByWindow_.set(k, v)
+    engine.statements_ = [...(state.statements ?? [])]
     return engine
   }
 
@@ -1445,7 +2230,24 @@ export class ApexEngine {
     const rolloversExpired = this.expireIndirectRollovers(customerId).length
     const brokerageSettledMinor = this.settleBrokerage(customerId)
 
-    return {
+    const cashId2 = this.cashAccountId(customerId)
+    const cashAvailable = this.ledger.balance(this.acc.cashAvailable(cashId2))
+    const sweepInterestMinor = cashAvailable > 0 ? Math.round((cashAvailable * CASH_SWEEP.apyBps) / (10_000 * 12)) : 0
+    if (sweepInterestMinor > 0) {
+      this.ledger.post({
+        description: 'Apex Cash sweep interest',
+        lines: [
+          { accountId: this.acc.cashAvailable(cashId2), amountMinor: sweepInterestMinor },
+          { accountId: 'platform:sweep-interest', amountMinor: -sweepInterestMinor },
+        ],
+        idempotencyKey: `${cashId2}:sweep:${step}`,
+      })
+    }
+
+    const pendingOrdersFilled = this.evaluateBrokerageOrders(customerId).length + this.evaluateFxPendingOrders(customerId).length
+    const alertsTriggered = this.evaluateAlerts().filter((a) => a.customerId === customerId).length
+
+    const summary = {
       step,
       days,
       incomeAccruedMinor,
@@ -1460,7 +2262,17 @@ export class ApexEngine {
       distributionsPaidMinor: distributionsPaid.reduce((s, d) => s + d.netMinor, 0),
       rolloversExpired,
       brokerageSettledMinor,
+      sweepInterestMinor,
+      pendingOrdersFilled,
+      alertsTriggered,
     }
+    this.statements_.push({
+      ...summary,
+      id: this.id('stmt'),
+      customerId,
+      createdAt: Date.now(),
+    })
+    return summary
   }
 
   advanceDay(): void {
@@ -1472,7 +2284,10 @@ export class ApexEngine {
       this.settleDistributions(id)
       this.expireIndirectRollovers(id)
       this.settleBrokerage(id)
+      this.evaluateBrokerageOrders(id)
+      this.evaluateFxPendingOrders(id)
     }
+    this.evaluateAlerts()
   }
 
   runMonthForAll(): MonthSummary[] {
@@ -2069,7 +2884,7 @@ export class ApexEngine {
     fundingSource: 'contribution' | 'rollover' = 'contribution',
   ): RetirementAccount {
     this.assertCustomer(customerId)
-    if (!['traditional', 'roth', 'sep'].includes(type)) {
+    if (!['traditional', 'roth', 'sep', 'inherited'].includes(type)) {
       throw new ApexError('INVALID_AMOUNT', `unsupported retirement account type ${type}`)
     }
     const key = `${customerId}:${type}`
@@ -2539,6 +3354,23 @@ export class ApexEngine {
     const closed: FxTradeRecord[] = []
     for (const position of [...this.fxPositions_.filter((p) => p.customerId === customerId)]) {
       const currentMilli = this.market.fxPriceMilli(position.pairId)
+      if (position.trailingStopBps != null) {
+        if (position.side === 'long') {
+          position.trailPeakMilli = Math.max(position.trailPeakMilli ?? currentMilli, currentMilli)
+          const trigger = Math.round(position.trailPeakMilli * (1 - position.trailingStopBps / 10_000))
+          if (currentMilli <= trigger) {
+            closed.push(this.settleFxPosition(position, currentMilli))
+            continue
+          }
+        } else {
+          position.trailPeakMilli = Math.min(position.trailPeakMilli ?? currentMilli, currentMilli)
+          const trigger = Math.round(position.trailPeakMilli * (1 + position.trailingStopBps / 10_000))
+          if (currentMilli >= trigger) {
+            closed.push(this.settleFxPosition(position, currentMilli))
+            continue
+          }
+        }
+      }
       const hitStopLoss =
         position.stopLossMilli != null &&
         (position.side === 'long' ? currentMilli <= position.stopLossMilli : currentMilli >= position.stopLossMilli)
@@ -2634,5 +3466,7 @@ export function createDemoEngine(seed = 7): { engine: ApexEngine; customerId: st
     stopLossPrice: 1.02,
     takeProfitPrice: 1.15,
   })
+  engine.subscribeToFund(customer.id, 100_000, { idempotencyKey: 'seed-fsub' })
+  engine.setCredentials(customer.id, 'demo1234')
   return { engine, customerId: customer.id }
 }

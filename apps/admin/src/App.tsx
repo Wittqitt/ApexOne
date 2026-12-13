@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { StoreProvider, useStore } from './store.js'
 import { fmt, cls } from './ui.js'
 import Dashboard from './pages/Dashboard.js'
+import Kyc from './pages/Kyc.js'
 import Customers from './pages/Customers.js'
 import Transactions from './pages/Transactions.js'
 import Managed from './pages/Managed.js'
@@ -12,6 +13,7 @@ import Audit from './pages/Audit.js'
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: '▤' },
+  { id: 'kyc', label: 'KYC Review', icon: '🛡' },
   { id: 'customers', label: 'Customers', icon: '👤' },
   { id: 'transactions', label: 'Cash Transactions', icon: '💵' },
   { id: 'managed', label: 'Managed & Distributions', icon: '🏦' },
@@ -63,6 +65,7 @@ function Shell() {
           </div>
         </header>
         {route === 'dashboard' && <Dashboard go={setRoute} />}
+        {route === 'kyc' && <Kyc />}
         {route === 'customers' && <Customers />}
         {route === 'transactions' && <Transactions />}
         {route === 'managed' && <Managed />}

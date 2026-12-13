@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { ApexEngine, type ApexState, createDemoEngine } from '@apex/financial-core'
 
-const STORAGE_KEY = 'apex-admin-state-v1'
+const STORAGE_KEY = 'apex-shared-state-v1'
 
 interface StoreValue {
   engine: ApexEngine

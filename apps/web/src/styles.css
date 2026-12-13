@@ -237,3 +237,24 @@ hr.rule { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
   .sidebar-foot b { font-size: 12px; }
   .nav-icon { font-size: 16px; }
 }
+
+.home { min-height: 100vh; display: flex; flex-direction: column; gap: 24px; padding: 24px clamp(16px, 5vw, 64px); background: var(--bg); }
+.home-nav { display: flex; justify-content: space-between; align-items: center; }
+.home-hero { max-width: 860px; margin: 24px auto; text-align: center; display: flex; flex-direction: column; gap: 16px; align-items: center; }
+.home-hero.narrow { max-width: 480px; }
+.home-hero h1 { font-size: clamp(28px, 4vw, 44px); line-height: 1.15; }
+.sign-in-card { width: 100%; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; max-width: 1100px; margin: 0 auto; width: 100%; }
+.home-list { display: flex; flex-direction: column; gap: 10px; padding-left: 18px; }
+.home-steps { max-width: 860px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.steps { display: flex; flex-direction: column; gap: 8px; padding-left: 20px; }
+.home-foot { text-align: center; padding: 16px 0 8px; }
+.bell { position: relative; }
+.bell-menu { position: absolute; right: 0; top: calc(100% + 8px); width: 340px; max-height: 420px; overflow-y: auto; z-index: 50; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 32px rgba(11, 31, 58, 0.18); }
+.bell-item { display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.onboarding { max-width: 760px; }
+.onboard-head { display: flex; flex-direction: column; gap: 10px; }
+.steps-track { display: flex; flex-wrap: wrap; gap: 6px; }
+.step-pill { border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 12px; color: var(--muted); }
+.step-pill.done { border-color: var(--gold); color: var(--navy); background: rgba(201, 162, 39, 0.12); }
+.agree-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }

@@ -1,6 +1,6 @@
 import React from 'react'
 import { packageById } from '@apex/config'
-import type { AnnualSummary } from '@apex/financial-core'
+import type { AnnualSummary, MonthStatement } from '@apex/financial-core'
 import { useStore } from '../store.js'
 import { Card, Stat, Button, Disclaimer, fmt, cls } from '../ui.js'
 
@@ -27,6 +27,7 @@ export default function Reports() {
   const billing = engine.billingEvents(customerId)
   const ov = engine.overview(customerId)
   const years = engine.annualSummaries(customerId)
+  const statements = engine.listStatements(customerId)
   const activity = engine.activity(customerId)
 
   const billed = fees.filter((f) => f.status === 'billed')
@@ -141,6 +142,56 @@ export default function Reports() {
         )}
         <p className="muted small">
           Prototype tax-document stand-in: gross distributions per year correspond to the amounts that would appear on a 1099-DIV in production. No tax withholding is simulated.
+        </p>
+      </Card>
+
+      <Card
+        title="Monthly statements"
+        subtitle="One summary per simulated month — like Fidelity's monthly account statements"
+      >
+        {statements.length === 0 && <p className="muted">No monthly statements yet. Run a simulated month from the Distributions page.</p>}
+        {statements.length > 0 && (
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th className="right">Cash sweep interest</th>
+                <th className="right">Contributions</th>
+                <th className="right">Distributions paid</th>
+                <th className="right">Management fees</th>
+                <th className="right">Membership</th>
+                <th className="right">Brokerage settled</th>
+                <th>Events</th>
+              </tr>
+            </thead>
+            <tbody>
+              {statements.map((s: MonthStatement, i: number) => {
+                const events: string[] = []
+                if (s.fxStopsClosed > 0) events.push(`${s.fxStopsClosed} FX stop${s.fxStopsClosed === 1 ? '' : 's'}`)
+                if (s.fxStopOutsClosed > 0) events.push(`${s.fxStopOutsClosed} stop-out${s.fxStopOutsClosed === 1 ? '' : 's'}`)
+                if (s.rolloversExpired > 0) events.push(`${s.rolloversExpired} rollover expiry`)
+                if (s.pendingOrdersFilled > 0) events.push(`${s.pendingOrdersFilled} order${s.pendingOrdersFilled === 1 ? '' : 's'} filled`)
+                if (s.alertsTriggered > 0) events.push(`${s.alertsTriggered} alert${s.alertsTriggered === 1 ? '' : 's'}`)
+                if (s.feesSkipped > 0) events.push(`${s.feesSkipped} fee cycle skipped`)
+                return (
+                  <tr key={s.id}>
+                    <td><b>Month {i + 1}</b><span className="muted small"> ({s.days} days)</span></td>
+                    <td className="right pos">{fmt(s.sweepInterestMinor)}</td>
+                    <td className="right">{fmt(s.contributionsMinor)}</td>
+                    <td className="right pos">{fmt(s.distributionsPaidMinor)}</td>
+                    <td className="right neg">{fmt(s.feesBilledMinor)}</td>
+                    <td className="right">{fmt(s.membershipBilledMinor)}</td>
+                    <td className="right">{fmt(s.brokerageSettledMinor)}</td>
+                    <td className="muted small">{events.length > 0 ? events.join(' · ') : '—'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+        <p className="muted small">
+          Statements are generated from the ledger at each month boundary and never restated —
+          corrections appear as separate entries in later periods, as regulated statements do.
         </p>
       </Card>
 

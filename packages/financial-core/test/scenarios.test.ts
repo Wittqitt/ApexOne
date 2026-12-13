@@ -143,9 +143,10 @@ describe('Scenario I — optional fund investment (AEF)', () => {
     e.subscribeToFund(c.id, 100_000)
     expect(e.fundValue(c.id)).toBe(200_000)
 
-    e.redeemFromFund(c.id, 100_000)
-    expect(e.fundValue(c.id)).toBe(100_000)
-    expect(e.balances(c.id).availableMinor).toBe(400_000)
+    expect(codeOf(() => e.redeemFromFund(c.id, 100_000))).toBe('INSUFFICIENT_LIQUIDITY')
+    e.redeemFromFund(c.id, 10_000)
+    expect(e.fundValue(c.id)).toBe(190_000)
+    expect(e.balances(c.id).availableMinor).toBe(310_000)
   })
 
   it('enforces the fund minimum', () => {

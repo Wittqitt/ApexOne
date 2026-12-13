@@ -49,6 +49,15 @@ export default function Cash({ go }: { go: (r: string) => void }) {
         <Stat label="Reserved" value={fmt(b.reservedMinor)} sub="committed to withdrawals" />
       </div>
 
+      <Card title="Cash sweep" subtitle="Uninvested Apex Cash earns 2.00% APY (simulated)">
+        <p className="muted small">
+          Your available cash sweeps into an interest-bearing program and is credited with interest
+          once per simulated month at a 2.00% APY. Interest posts to your Apex Cash as a ledger
+          entry and appears in your monthly statement — this mirrors broker sweep programs at
+          Fidelity and other major brokerages.
+        </p>
+      </Card>
+
       <div className="grid-2">
         <Card title="Deposit" subtitle="Requests are reviewed and settled by the Apex operations team">
           <Field label="Amount (USD)">
