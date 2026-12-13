@@ -35,6 +35,12 @@ export default function Overview({ go }: { go: (r: string) => void }) {
     ...(ov.cash.reservedMinor > 0
       ? [{ name: 'Reserved (withdrawals)', value: ov.cash.reservedMinor, color: '#D8B64F' }]
       : []),
+    ...(ov.brokerageValueMinor > 0
+      ? [{ name: 'Brokerage', value: ov.brokerageValueMinor, color: '#157F3D' }]
+      : []),
+    ...(ov.retirementValueMinor > 0
+      ? [{ name: 'Retirement', value: ov.retirementValueMinor, color: '#4A5568' }]
+      : []),
   ]
 
   const histories = ov.managed.map((m) => engine.performance(m.managedAccountId, customerId))
@@ -127,7 +133,7 @@ export default function Overview({ go }: { go: (r: string) => void }) {
         )}
       </Card>
 
-      <div className="grid-3">
+      <div className="pillar-grid">
         <button className="pillar-tile" onClick={() => go('cash')}>
           <span className="pillar-icon">💵</span>
           <span className="pillar-name">Apex Cash</span>
@@ -147,6 +153,18 @@ export default function Overview({ go }: { go: (r: string) => void }) {
           <span className="pillar-value">
             {fmt(ov.funds.reduce((s, f) => s + f.valueMinor, 0))}
           </span>
+        </button>
+        <button className="pillar-tile" onClick={() => go('brokerage')}>
+          <span className="pillar-icon">📈</span>
+          <span className="pillar-name">Brokerage</span>
+          <span className="pillar-desc">Self-directed stocks and ETFs</span>
+          <span className="pillar-value">{fmt(ov.brokerageValueMinor)}</span>
+        </button>
+        <button className="pillar-tile" onClick={() => go('retirement')}>
+          <span className="pillar-icon">🛡</span>
+          <span className="pillar-name">Retirement</span>
+          <span className="pillar-desc">Traditional, Roth and SEP IRAs</span>
+          <span className="pillar-value">{fmt(ov.retirementValueMinor)}</span>
         </button>
       </div>
 

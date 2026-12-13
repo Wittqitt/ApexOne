@@ -8,6 +8,8 @@ import Funds from './pages/Funds.js'
 import Distributions from './pages/Distributions.js'
 import Wealth from './pages/Wealth.js'
 import Reports from './pages/Reports.js'
+import Brokerage from './pages/Brokerage.js'
+import Retirement from './pages/Retirement.js'
 import Activity from './pages/Activity.js'
 import Settings from './pages/Settings.js'
 import Stub from './pages/Stub.js'
@@ -72,22 +74,10 @@ function Shell() {
         {route === 'funds' && <Funds />}
         {route === 'activity' && <Activity />}
         {route === 'settings' && <Settings />}
-        {route === 'brokerage' && (
-          <Stub
-            title="Apex Brokerage"
-            version="Milestone 3 (V4)"
-            items={[
-              'Self-directed stocks and ETFs, separate from managed portfolios',
-              'Watchlists, research, order tickets and positions',
-              'Order history and brokerage performance reporting',
-              'Introduced through a registered broker-dealer and clearing partner',
-            ]}
-          />
-        )}
         {route === 'forex' && (
           <Stub
             title="Apex FX"
-            version="Milestone 3 (V5)"
+            version="Milestone 4 (V5)"
             items={[
               'Own FX account structure: equity, margin, positions — separate from Apex Managed',
               'Currency pairs with live or simulated prices, charts and tickets',
@@ -99,17 +89,8 @@ function Shell() {
         {route === 'wealth' && <Wealth />}
         {route === 'distributions' && <Distributions />}
         {route === 'reports' && <Reports />}
-        {route === 'retirement' && (
-          <Stub
-            title="Retirement"
-            version="Milestone 3 (V4)"
-            items={[
-              'Traditional, Roth and SEP IRAs with proper trustee / custodian structures',
-              'Rollover workflows: direct and indirect, per IRS requirements',
-              'Retirement contributions and positions reporting',
-            ]}
-          />
-        )}
+        {route === 'brokerage' && <Brokerage />}
+        {route === 'retirement' && <Retirement />}
       </main>
     </div>
   )

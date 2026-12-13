@@ -1,4 +1,4 @@
-import { FUNDS, MEMBERSHIP_PLANS, PACKAGES, fundById, packageById, securityById, type PackageDefinition } from '@apex/config'
+import { FUNDS, MEMBERSHIP_PLANS, PACKAGES, SECURITIES, fundById, packageById, securityById, type PackageDefinition } from '@apex/config'
 import type {
   ContributionFrequency,
   DepositStatus,
@@ -91,6 +91,66 @@ export interface FundOp {
 }
 
 export type Op = DepositOp | WithdrawalOp | AllocationOp | RedemptionOp | FundOp
+
+export type RetirementAccountType = 'traditional' | 'roth' | 'sep'
+
+export interface BrokerageOrder {
+  id: string
+  kind: 'brokerage-order'
+  customerId: string
+  side: 'buy' | 'sell'
+  securityId: string
+  amountMinor: Minor
+  unitsMicro: number
+  status: 'filled'
+  idempotencyKey?: string
+  createdAt: number
+}
+
+export interface BrokeragePosition {
+  securityId: string
+  name: string
+  unitsMicro: number
+  costMinor: Minor
+  valueMinor: Minor
+  unrealizedMinor: Minor
+}
+
+export interface BrokerageValuation {
+  cashMinor: Minor
+  positionsValueMinor: Minor
+  costMinor: Minor
+  unrealizedMinor: Minor
+  totalMinor: Minor
+}
+
+export interface RetirementAccount {
+  id: string
+  customerId: string
+  type: RetirementAccountType
+  lots: Lot[]
+  fundingSource: 'contribution' | 'rollover'
+  createdAt: number
+}
+
+export interface RetirementContribution {
+  id: string
+  kind: 'retirement-contribution'
+  accountId: string
+  customerId: string
+  amountMinor: Minor
+  source: 'contribution' | 'rollover'
+  idempotencyKey?: string
+  createdAt: number
+}
+
+export interface RetirementValuation {
+  cashMinor: Minor
+  positionsValueMinor: Minor
+  costMinor: Minor
+  unrealizedMinor: Minor
+  totalMinor: Minor
+}
 
 export interface DistributionRecord {
   id: string
@@ -235,6 +295,8 @@ export interface PortfolioValuation {
 export interface Overview {
   cash: CashBalances
   incomeAccruedMinor: Minor
+  brokerageValueMinor: Minor
+  retirementValueMinor: Minor
   managed: {
     managedAccountId: string
     packageId: PackageCode
@@ -257,7 +319,7 @@ export interface ActivityRow {
   id: string
   ts: number
   description: string
-  kind: OpKind | 'reversal' | 'trade' | 'distribution' | 'fee' | 'contribution' | 'other'
+  kind: OpKind | 'reversal' | 'trade' | 'distribution' | 'fee' | 'contribution' | 'brokerage' | 'retirement' | 'other'
   cashDeltaMinor: Minor
 }
 
@@ -309,6 +371,13 @@ export class ApexEngine {
   private membership = new Map<string, MembershipPlanId>()
   private profiles = new Map<string, FinancialProfile>()
   private goals_: WealthGoal[] = []
+  private brokerageLotsByCustomer = new Map<string, Lot[]>()
+  private brokerageOrders_: BrokerageOrder[] = []
+  private orderByKey = new Map<string, BrokerageOrder>()
+  private watchlists = new Map<string, string[]>()
+  private retirementAccounts_ = new Map<string, RetirementAccount>()
+  private retirementByKey = new Map<string, string>()
+  private retirementContributions_: RetirementContribution[] = []
   private seq = 1
 
   private id(prefix: string): string {
@@ -326,6 +395,12 @@ export class ApexEngine {
     fundRealized: (fundId: string) => `fund:realized:${fundId}`,
     feeRevenue: () => 'platform:fee-revenue',
     externalDistributions: () => 'external:distributions',
+    brokerageCash: (cid: string) => `brokerage:cash:${cid}`,
+    brokeragePositions: (cid: string) => `brokerage:positions:${cid}`,
+    brokerageRealized: (cid: string) => `brokerage:realized:${cid}`,
+    retirementCash: (rId: string) => `retirement:cash:${rId}`,
+    retirementPositions: (rId: string) => `retirement:positions:${rId}`,
+    retirementRealized: (rId: string) => `retirement:realized:${rId}`,
   }
 
   registerCustomer(name: string, email: string): Customer {
@@ -845,13 +920,20 @@ export class ApexEngine {
         valueMinor: this.fundValue(customerId, p.fundId),
         costMinor: p.costMinor,
       }))
+    const brokerageValueMinor = this.brokerageValue(customerId).totalMinor
+    const retirementValueMinor = this.retirementAccounts(customerId).reduce(
+      (s, a) => s + this.retirementValue(a.id, customerId).totalMinor,
+      0,
+    )
     const totalMinor =
       cash.availableMinor +
       cash.pendingInMinor +
       cash.reservedMinor +
       managed.reduce((s, m) => s + m.valueMinor, 0) +
-      funds.reduce((s, f) => s + f.valueMinor, 0)
-    return { cash, incomeAccruedMinor, managed, funds, totalMinor }
+      funds.reduce((s, f) => s + f.valueMinor, 0) +
+      brokerageValueMinor +
+      retirementValueMinor
+    return { cash, incomeAccruedMinor, brokerageValueMinor, retirementValueMinor, managed, funds, totalMinor }
   }
 
   customerOps(customerId: string): Op[] {
@@ -874,6 +956,14 @@ export class ApexEngine {
       accounts.add(this.acc.managedCash(acct.id))
       accounts.add(this.acc.managedPositions(acct.id))
       accounts.add(this.acc.managedRealized(acct.id))
+    }
+    accounts.add(this.acc.brokerageCash(customerId))
+    accounts.add(this.acc.brokeragePositions(customerId))
+    accounts.add(this.acc.brokerageRealized(customerId))
+    for (const ret of this.retirementAccounts(customerId)) {
+      accounts.add(this.acc.retirementCash(ret.id))
+      accounts.add(this.acc.retirementPositions(ret.id))
+      accounts.add(this.acc.retirementRealized(ret.id))
     }
     return this.ledger
       .allEntries()
@@ -1303,6 +1393,367 @@ export class ApexEngine {
     }
     return out
   }
+
+  tradableSecurities(): typeof SECURITIES {
+    return SECURITIES.filter((s) => s.liquid)
+  }
+
+  private brokerageLotList(customerId: string): Lot[] {
+    let lots = this.brokerageLotsByCustomer.get(customerId)
+    if (!lots) {
+      lots = []
+      this.brokerageLotsByCustomer.set(customerId, lots)
+    }
+    return lots
+  }
+
+  brokerageBalance(customerId: string): Minor {
+    this.assertCustomer(customerId)
+    return this.ledger.balance(this.acc.brokerageCash(customerId))
+  }
+
+  brokeragePositions(customerId: string): BrokeragePosition[] {
+    this.assertCustomer(customerId)
+    return (this.brokerageLotsByCustomer.get(customerId) ?? [])
+      .filter((l) => l.unitsMicro > 0)
+      .map((l) => {
+        const value = scaledValue(l.unitsMicro, this.market.priceCents(l.securityId))
+        return {
+          securityId: l.securityId,
+          name: securityById(l.securityId).name,
+          unitsMicro: l.unitsMicro,
+          costMinor: l.costMinor,
+          valueMinor: value,
+          unrealizedMinor: value - l.costMinor,
+        }
+      })
+  }
+
+  brokerageValue(customerId: string): BrokerageValuation {
+    this.assertCustomer(customerId)
+    const cashMinor = this.brokerageBalance(customerId)
+    const positions = this.brokeragePositions(customerId)
+    const positionsValueMinor = positions.reduce((s, p) => s + p.valueMinor, 0)
+    const costMinor = positions.reduce((s, p) => s + p.costMinor, 0)
+    return {
+      cashMinor,
+      positionsValueMinor,
+      costMinor,
+      unrealizedMinor: positionsValueMinor - costMinor,
+      totalMinor: cashMinor + positionsValueMinor,
+    }
+  }
+
+  fundBrokerage(customerId: string, amountMinor: Minor, opts: IdempotencyOptions = {}): void {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'brokerage funding amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'brokerage funding must be positive')
+    const cashId = this.cashAccountId(customerId)
+    const available = this.ledger.balance(this.acc.cashAvailable(cashId))
+    if (amountMinor > available) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `available cash ${available} is less than ${amountMinor}`)
+    }
+    this.ledger.post({
+      description: 'Brokerage funding from Apex Cash',
+      lines: [
+        { accountId: this.acc.brokerageCash(customerId), amountMinor },
+        { accountId: this.acc.cashAvailable(cashId), amountMinor: -amountMinor },
+      ],
+      idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:bfund` : undefined,
+    })
+  }
+
+  withdrawBrokerage(customerId: string, amountMinor: Minor, opts: IdempotencyOptions = {}): void {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'brokerage withdrawal amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'brokerage withdrawal must be positive')
+    const cashId = this.cashAccountId(customerId)
+    const brokerageCash = this.ledger.balance(this.acc.brokerageCash(customerId))
+    if (amountMinor > brokerageCash) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `brokerage cash ${brokerageCash} is less than ${amountMinor}`)
+    }
+    this.ledger.post({
+      description: 'Brokerage withdrawal to Apex Cash',
+      lines: [
+        { accountId: this.acc.cashAvailable(cashId), amountMinor },
+        { accountId: this.acc.brokerageCash(customerId), amountMinor: -amountMinor },
+      ],
+      idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:bwd` : undefined,
+    })
+  }
+
+  placeBrokerageOrder(
+    customerId: string,
+    side: 'buy' | 'sell',
+    securityId: string,
+    amountMinor: Minor,
+    opts: IdempotencyOptions = {},
+  ): BrokerageOrder {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'order amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'order amount must be positive')
+    const security = SECURITIES.find((s) => s.id === securityId)
+    if (!security) throw new ApexError('NOT_FOUND', `unknown security ${securityId}`)
+    if (!security.liquid) {
+      throw new ApexError('INVALID_STATE', `${security.name} is not tradable in the brokerage`)
+    }
+    if (opts.idempotencyKey) {
+      const existing = this.orderByKey.get(opts.idempotencyKey)
+      if (existing) return existing
+    }
+    const priceCents = this.market.priceCents(securityId)
+    const lots = this.brokerageLotList(customerId)
+    let totalUnits = 0
+    if (side === 'buy') {
+      const brokerageCash = this.ledger.balance(this.acc.brokerageCash(customerId))
+      if (amountMinor > brokerageCash) {
+        throw new ApexError('INSUFFICIENT_FUNDS', `brokerage cash ${brokerageCash} is less than ${amountMinor}`)
+      }
+      const unitsMicro = Math.floor((amountMinor * 1_000_000) / priceCents)
+      if (unitsMicro <= 0) throw new ApexError('INVALID_AMOUNT', 'order amount is too small at the current price')
+      const costMinor = scaledValue(unitsMicro, priceCents)
+      this.ledger.post({
+        description: `Brokerage buy ${security.name}`,
+        lines: [
+          { accountId: this.acc.brokeragePositions(customerId), amountMinor: costMinor },
+          { accountId: this.acc.brokerageCash(customerId), amountMinor: -costMinor },
+        ],
+        idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:bbuy` : undefined,
+      })
+      const lot = lots.find((l) => l.securityId === securityId)
+      if (lot) {
+        lot.unitsMicro += unitsMicro
+        lot.costMinor += costMinor
+      } else {
+        lots.push({ securityId, unitsMicro, costMinor })
+      }
+      totalUnits = unitsMicro
+    } else {
+      const held = lots
+        .filter((l) => l.securityId === securityId && l.unitsMicro > 0)
+        .reduce((s, l) => s + scaledValue(l.unitsMicro, priceCents), 0)
+      if (held <= 0) throw new ApexError('NOT_FOUND', `no brokerage position in ${security.name}`)
+      if (amountMinor > held) {
+        throw new ApexError('INSUFFICIENT_FUNDS', `position value ${held} is less than ${amountMinor}`)
+      }
+      const fraction = amountMinor / held
+      for (const lot of lots.filter((l) => l.securityId === securityId && l.unitsMicro > 0)) {
+        const sellUnits = Math.min(lot.unitsMicro, Math.round(lot.unitsMicro * fraction))
+        if (sellUnits <= 0) continue
+        const proceeds = scaledValue(sellUnits, priceCents)
+        const costSold = Math.round((lot.costMinor * sellUnits) / lot.unitsMicro)
+        const realized = proceeds - costSold
+        this.ledger.post({
+          description: `Brokerage sell ${security.name}`,
+          lines: [
+            { accountId: this.acc.brokerageCash(customerId), amountMinor: proceeds },
+            { accountId: this.acc.brokeragePositions(customerId), amountMinor: -costSold },
+            { accountId: this.acc.brokerageRealized(customerId), amountMinor: -realized },
+          ],
+          idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:bsell:${lot.securityId}` : undefined,
+        })
+        lot.unitsMicro -= sellUnits
+        lot.costMinor -= costSold
+        totalUnits += sellUnits
+      }
+      for (const lot of lots) {
+        if (lot.securityId === securityId && lot.unitsMicro === 0) lot.costMinor = 0
+      }
+    }
+    const order: BrokerageOrder = {
+      id: this.id('ord'),
+      kind: 'brokerage-order',
+      customerId,
+      side,
+      securityId,
+      amountMinor,
+      unitsMicro: totalUnits,
+      status: 'filled',
+      ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+      createdAt: Date.now(),
+    }
+    this.brokerageOrders_.push(order)
+    if (opts.idempotencyKey) this.orderByKey.set(opts.idempotencyKey, order)
+    return order
+  }
+
+  brokerageOrders(customerId: string): BrokerageOrder[] {
+    this.assertCustomer(customerId)
+    return this.brokerageOrders_
+      .filter((o) => o.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  watchlist(customerId: string): string[] {
+    this.assertCustomer(customerId)
+    return this.watchlists.get(customerId) ?? []
+  }
+
+  addToWatchlist(customerId: string, securityId: string): string[] {
+    this.assertCustomer(customerId)
+    if (!SECURITIES.some((s) => s.id === securityId)) {
+      throw new ApexError('NOT_FOUND', `unknown security ${securityId}`)
+    }
+    const list = this.watchlists.get(customerId) ?? []
+    if (!list.includes(securityId)) list.push(securityId)
+    this.watchlists.set(customerId, list)
+    return list
+  }
+
+  removeFromWatchlist(customerId: string, securityId: string): string[] {
+    this.assertCustomer(customerId)
+    const list = (this.watchlists.get(customerId) ?? []).filter((s) => s !== securityId)
+    this.watchlists.set(customerId, list)
+    return list
+  }
+
+  retirementAccounts(customerId: string): RetirementAccount[] {
+    this.assertCustomer(customerId)
+    return [...this.retirementAccounts_.values()]
+      .filter((a) => a.customerId === customerId)
+      .sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  private retirementAccount(accountId: string, requesterId: string): RetirementAccount {
+    const acct = this.retirementAccounts_.get(accountId)
+    if (!acct) throw new ApexError('NOT_FOUND', `retirement account ${accountId} not found`)
+    if (acct.customerId !== requesterId) {
+      throw new ApexError('NOT_OWNER', 'retirement account belongs to a different customer')
+    }
+    return acct
+  }
+
+  openRetirementAccount(
+    customerId: string,
+    type: RetirementAccountType,
+    fundingSource: 'contribution' | 'rollover' = 'contribution',
+  ): RetirementAccount {
+    this.assertCustomer(customerId)
+    if (!['traditional', 'roth', 'sep'].includes(type)) {
+      throw new ApexError('INVALID_AMOUNT', `unsupported retirement account type ${type}`)
+    }
+    const key = `${customerId}:${type}`
+    const existingId = this.retirementByKey.get(key)
+    if (existingId) return this.retirementAccounts_.get(existingId)!
+    const acct: RetirementAccount = {
+      id: this.id('ret'),
+      customerId,
+      type,
+      lots: [],
+      fundingSource,
+      createdAt: Date.now(),
+    }
+    this.retirementAccounts_.set(acct.id, acct)
+    this.retirementByKey.set(key, acct.id)
+    return acct
+  }
+
+  contributeRetirement(
+    customerId: string,
+    accountId: string,
+    amountMinor: Minor,
+    source: 'contribution' | 'rollover' = 'contribution',
+    opts: IdempotencyOptions = {},
+  ): RetirementContribution {
+    const acct = this.retirementAccount(accountId, customerId)
+    assertInt(amountMinor, 'retirement contribution amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'retirement contribution must be positive')
+    const cashId = this.cashAccountId(customerId)
+    const available = this.ledger.balance(this.acc.cashAvailable(cashId))
+    if (amountMinor > available) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `available cash ${available} is less than ${amountMinor}`)
+    }
+    this.ledger.post({
+      description: source === 'rollover' ? `Retirement rollover in (${acct.type})` : `Retirement contribution (${acct.type})`,
+      lines: [
+        { accountId: this.acc.retirementCash(acct.id), amountMinor },
+        { accountId: this.acc.cashAvailable(cashId), amountMinor: -amountMinor },
+      ],
+      idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:rcon` : undefined,
+    })
+    const record: RetirementContribution = {
+      id: this.id('rcn'),
+      kind: 'retirement-contribution',
+      accountId,
+      customerId,
+      amountMinor,
+      source,
+      ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+      createdAt: Date.now(),
+    }
+    this.retirementContributions_.push(record)
+    return record
+  }
+
+  investRetirement(
+    customerId: string,
+    accountId: string,
+    amountMinor: Minor | null,
+    model: PackageCode = 'balanced',
+    opts: IdempotencyOptions = {},
+  ): { investedMinor: Minor } {
+    const acct = this.retirementAccount(accountId, customerId)
+    const pkg = packageById(model)
+    const cashMinor = this.ledger.balance(this.acc.retirementCash(acct.id))
+    const amount = amountMinor == null ? cashMinor : amountMinor
+    assertInt(amount, 'retirement investment amount')
+    if (amount <= 0) throw new ApexError('INVALID_AMOUNT', 'retirement investment must be positive')
+    if (amount > cashMinor) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `retirement cash ${cashMinor} is less than ${amount}`)
+    }
+    let invested = 0
+    for (const target of pkg.targetAlloc) {
+      const budgetMinor = Math.round((amount * target.weightPct) / 100)
+      if (budgetMinor <= 0) continue
+      const priceCents = this.market.priceCents(target.securityId)
+      const unitsMicro = Math.floor((budgetMinor * 1_000_000) / priceCents)
+      if (unitsMicro <= 0) continue
+      const costMinor = scaledValue(unitsMicro, priceCents)
+      this.ledger.post({
+        description: `Retirement investment ${securityById(target.securityId).name} (${pkg.name})`,
+        lines: [
+          { accountId: this.acc.retirementPositions(acct.id), amountMinor: costMinor },
+          { accountId: this.acc.retirementCash(acct.id), amountMinor: -costMinor },
+        ],
+        idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:rinv:${target.securityId}` : undefined,
+      })
+      const lot = acct.lots.find((l) => l.securityId === target.securityId)
+      if (lot) {
+        lot.unitsMicro += unitsMicro
+        lot.costMinor += costMinor
+      } else {
+        acct.lots.push({ securityId: target.securityId, unitsMicro, costMinor })
+      }
+      invested += costMinor
+    }
+    return { investedMinor: invested }
+  }
+
+  retirementValue(retirementAccountId: string, requesterId: string): RetirementValuation {
+    const acct = this.retirementAccount(retirementAccountId, requesterId)
+    const cashMinor = this.ledger.balance(this.acc.retirementCash(acct.id))
+    let positionsValueMinor = 0
+    let costMinor = 0
+    for (const lot of acct.lots) {
+      const value = scaledValue(lot.unitsMicro, this.market.priceCents(lot.securityId))
+      positionsValueMinor += value
+      costMinor += lot.costMinor
+    }
+    return {
+      cashMinor,
+      positionsValueMinor,
+      costMinor,
+      unrealizedMinor: positionsValueMinor - costMinor,
+      totalMinor: cashMinor + positionsValueMinor,
+    }
+  }
+
+  retirementContributions(customerId: string): RetirementContribution[] {
+    this.assertCustomer(customerId)
+    return this.retirementContributions_
+      .filter((c) => c.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
 }
 
 const FREQUENCY_DAYS: Record<ContributionFrequency, number> = {
@@ -1340,6 +1791,8 @@ function classifyActivity(description: string): ActivityRow['kind'] {
   if (description.startsWith('Subscribed')) return 'fund-subscription'
   if (description.includes('AEF redemption')) return 'fund-redemption'
   if (description.startsWith('Purchased')) return 'trade'
+  if (description.startsWith('Brokerage')) return 'brokerage'
+  if (description.startsWith('Retirement')) return 'retirement'
   if (description.startsWith('Reversal')) return 'reversal'
   return 'other'
 }
@@ -1362,5 +1815,13 @@ export function createDemoEngine(seed = 7): { engine: ApexEngine; customerId: st
     engine.declareDistributions(customer.id)
   }
   engine.runMonth(customer.id)
+  engine.fundBrokerage(customer.id, 100_000, { idempotencyKey: 'seed-bfund' })
+  engine.placeBrokerageOrder(customer.id, 'buy', 'useq', 75_000, { idempotencyKey: 'seed-bbuy' })
+  engine.addToWatchlist(customer.id, 'useq')
+  engine.addToWatchlist(customer.id, 'gov10y')
+  engine.addToWatchlist(customer.id, 'divg')
+  const roth = engine.openRetirementAccount(customer.id, 'roth')
+  engine.contributeRetirement(customer.id, roth.id, 50_000, 'contribution', { idempotencyKey: 'seed-rcon' })
+  engine.investRetirement(customer.id, roth.id, null, 'balanced', { idempotencyKey: 'seed-rinv' })
   return { engine, customerId: customer.id }
 }
