@@ -46,4 +46,13 @@ export class MarketSimulator {
   fxPriceMilli(pairId: string): number {
     return Math.round(this.fxPrice(pairId) * 1000)
   }
+
+  exportState(): { seed: number; step: number } {
+    return { seed: this.seed, step: this.step }
+  }
+
+  loadState(state: { seed: number; step: number }): void {
+    this.seed = state.seed
+    this.step = state.step
+  }
 }

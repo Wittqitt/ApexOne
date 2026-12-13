@@ -140,4 +140,27 @@ export class Ledger {
     }
     return sum
   }
+
+  exportState(): { seq: number; entries: JournalEntry[] } {
+    return { seq: this.seq, entries: [...this.entries.values()] }
+  }
+
+  loadState(state: { seq: number; entries: JournalEntry[] }): void {
+    this.entries.clear()
+    this.byKey.clear()
+    this.byAccount.clear()
+    this.seq = state.seq
+    for (const e of state.entries) {
+      this.entries.set(e.id, e)
+      if (e.idempotencyKey) this.byKey.set(e.idempotencyKey, e.id)
+      for (const line of e.lines) {
+        let set = this.byAccount.get(line.accountId)
+        if (!set) {
+          set = new Set()
+          this.byAccount.set(line.accountId, set)
+        }
+        set.add(e.id)
+      }
+    }
+  }
 }

@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useMemo, useState } from 'react'
-import { type ApexEngine, createDemoEngine } from '@apex/financial-core'
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { ApexEngine, type ApexState, createDemoEngine } from '@apex/financial-core'
+
+const STORAGE_KEY = 'apex-admin-state-v1'
 
 interface StoreValue {
   engine: ApexEngine
@@ -8,17 +10,38 @@ interface StoreValue {
   reset: () => void
 }
 
-const StoreCtx = createContext<StoreValue | null>(null)
+function restore(): { engine: ApexEngine } {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as ApexState
+      return { engine: ApexEngine.fromState(parsed) }
+    }
+  } catch {
+    window.localStorage.removeItem(STORAGE_KEY)
+  }
+  return { engine: createDemoEngine().engine }
+}
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [instance, setInstance] = useState(() => createDemoEngine())
+  const [instance, setInstance] = useState(restore)
   const [version, setVersion] = useState(0)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(instance.engine.exportState()))
+    } catch {
+      window.localStorage.removeItem(STORAGE_KEY)
+    }
+  }, [instance, version])
+
   const value = useMemo(
     () => ({
       engine: instance.engine,
       version,
       bump: () => setVersion((v) => v + 1),
       reset: () => {
+        window.localStorage.removeItem(STORAGE_KEY)
         setInstance(createDemoEngine())
         setVersion((v) => v + 1)
       },
@@ -27,6 +50,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   )
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
 }
+
+const StoreCtx = createContext<StoreValue | null>(null)
 
 export function useStore(): StoreValue {
   const ctx = useContext(StoreCtx)

@@ -445,6 +445,50 @@ function hashSeed(s: string): number {
   return h >>> 0
 }
 
+export interface ApexState {
+  version: 1
+  market: { seed: number; step: number }
+  ledger: { seq: number; entries: JournalEntry[] }
+  seq: number
+  customers: Customer[]
+  cashByCustomer: [string, string][]
+  managed: ManagedAccount[]
+  managedByKey: [string, string][]
+  ops: Op[]
+  opByKey: [string, Op][]
+  fundPositions: FundInvestment[]
+  distributions: DistributionRecord[]
+  fees: FeeRecord[]
+  contributionPlans: ContributionPlan[]
+  contributionEvents: ContributionEvent[]
+  billingEvents: BillingEvent[]
+  membership: [string, MembershipPlanId][]
+  profiles: [string, FinancialProfile][]
+  goals: WealthGoal[]
+  brokerageLots: [string, Lot[]][]
+  brokerageOrders: BrokerageOrder[]
+  watchlists: [string, string[]][]
+  brokerageSettlements: BrokerageSettlement[]
+  retirementAccounts: RetirementAccount[]
+  retirementByKey: [string, string][]
+  retirementContributions: RetirementContribution[]
+  indirectRollovers: IndirectRolloverOp[]
+  fxPositions: FxPosition[]
+  fxTrades: FxTradeRecord[]
+}
+
+export interface AnnualSummary {
+  year: number
+  depositsMinor: Minor
+  withdrawalsMinor: Minor
+  distributionsGrossMinor: Minor
+  distributionsNetMinor: Minor
+  feesMinor: Minor
+  contributionsMinor: Minor
+  membershipMinor: Minor
+  retirementContributionsMinor: Minor
+}
+
 export class ApexEngine {
   readonly ledger = new Ledger()
   readonly market: MarketSimulator
@@ -1106,6 +1150,126 @@ export class ApexEngine {
       .allEntries()
       .sort((a, b) => b.ts - a.ts)
       .slice(0, limit)
+  }
+
+  exportState(): ApexState {
+    return {
+      version: 1,
+      market: this.market.exportState(),
+      ledger: this.ledger.exportState(),
+      seq: this.seq,
+      customers: [...this.customers.values()],
+      cashByCustomer: [...this.cashByCustomer.entries()],
+      managed: [...this.managed.values()],
+      managedByKey: [...this.managedByKey.entries()],
+      ops: [...this.ops.values()],
+      opByKey: [...this.opByKey.entries()],
+      fundPositions: [...this.fundPositions.values()],
+      distributions: [...this.distributions],
+      fees: [...this.fees],
+      contributionPlans: [...this.contributionPlans_.values()],
+      contributionEvents: [...this.contributionEvents_],
+      billingEvents: [...this.billingEvents_],
+      membership: [...this.membership.entries()],
+      profiles: [...this.profiles.entries()],
+      goals: [...this.goals_],
+      brokerageLots: [...this.brokerageLotsByCustomer.entries()],
+      brokerageOrders: [...this.brokerageOrders_],
+      watchlists: [...this.watchlists.entries()],
+      brokerageSettlements: [...this.brokerageSettlements_],
+      retirementAccounts: [...this.retirementAccounts_.values()],
+      retirementByKey: [...this.retirementByKey.entries()],
+      retirementContributions: [...this.retirementContributions_],
+      indirectRollovers: [...this.indirectRollovers],
+      fxPositions: [...this.fxPositions_],
+      fxTrades: [...this.fxTrades_],
+    }
+  }
+
+  static fromState(state: ApexState): ApexEngine {
+    if (state.version !== 1) {
+      throw new ApexError('INVALID_STATE', `unsupported snapshot version ${state.version}`)
+    }
+    const engine = new ApexEngine(state.market.seed)
+    engine.market.loadState(state.market)
+    engine.ledger.loadState(state.ledger)
+    engine.seq = state.seq
+    for (const c of state.customers) engine.customers.set(c.id, c)
+    for (const [k, v] of state.cashByCustomer) engine.cashByCustomer.set(k, v)
+    for (const a of state.managed) engine.managed.set(a.id, a)
+    for (const [k, v] of state.managedByKey) engine.managedByKey.set(k, v)
+    for (const o of state.ops) engine.ops.set(o.id, o)
+    for (const [k, v] of state.opByKey) engine.opByKey.set(k, v)
+    for (const p of state.fundPositions) engine.fundPositions.set(`${p.customerId}:${p.fundId}`, p)
+    engine.distributions = [...state.distributions]
+    engine.fees = [...state.fees]
+    for (const p of state.contributionPlans) engine.contributionPlans_.set(p.id, p)
+    engine.contributionEvents_ = [...state.contributionEvents]
+    engine.billingEvents_ = [...state.billingEvents]
+    for (const [k, v] of state.membership) engine.membership.set(k, v)
+    for (const [k, v] of state.profiles) engine.profiles.set(k, v)
+    engine.goals_ = [...state.goals]
+    for (const [k, v] of state.brokerageLots) engine.brokerageLotsByCustomer.set(k, v)
+    engine.brokerageOrders_ = [...state.brokerageOrders]
+    for (const o of state.brokerageOrders) {
+      if (o.idempotencyKey) engine.orderByKey.set(o.idempotencyKey, o)
+    }
+    for (const [k, v] of state.watchlists) engine.watchlists.set(k, v)
+    engine.brokerageSettlements_ = [...state.brokerageSettlements]
+    for (const a of state.retirementAccounts) engine.retirementAccounts_.set(a.id, a)
+    for (const [k, v] of state.retirementByKey) engine.retirementByKey.set(k, v)
+    engine.retirementContributions_ = [...state.retirementContributions]
+    engine.indirectRollovers = [...state.indirectRollovers]
+    engine.fxPositions_ = [...state.fxPositions]
+    engine.fxTrades_ = [...state.fxTrades]
+    return engine
+  }
+
+  annualSummaries(customerId: string): AnnualSummary[] {
+    this.assertCustomer(customerId)
+    const byYear = new Map<number, AnnualSummary>()
+    const rowFor = (ts: number): AnnualSummary => {
+      const year = new Date(ts).getFullYear()
+      let row = byYear.get(year)
+      if (!row) {
+        row = {
+          year,
+          depositsMinor: 0,
+          withdrawalsMinor: 0,
+          distributionsGrossMinor: 0,
+          distributionsNetMinor: 0,
+          feesMinor: 0,
+          contributionsMinor: 0,
+          membershipMinor: 0,
+          retirementContributionsMinor: 0,
+        }
+        byYear.set(year, row)
+      }
+      return row
+    }
+    for (const op of this.ops.values()) {
+      if (op.customerId !== customerId) continue
+      if (op.kind === 'deposit' && op.status === 'completed') rowFor(op.createdAt).depositsMinor += op.amountMinor
+      if (op.kind === 'withdrawal' && op.status === 'completed') rowFor(op.createdAt).withdrawalsMinor += op.amountMinor
+    }
+    for (const d of this.distributions) {
+      if (d.customerId !== customerId || d.status !== 'paid') continue
+      rowFor(d.createdAt).distributionsGrossMinor += d.grossMinor
+      rowFor(d.createdAt).distributionsNetMinor += d.netMinor
+    }
+    for (const f of this.fees) {
+      if (f.customerId === customerId && f.status === 'billed') rowFor(f.createdAt).feesMinor += f.amountMinor
+    }
+    for (const e of this.contributionEvents_) {
+      if (e.customerId === customerId) rowFor(e.createdAt).contributionsMinor += e.amountMinor
+    }
+    for (const b of this.billingEvents_) {
+      if (b.customerId === customerId) rowFor(b.createdAt).membershipMinor += b.amountMinor
+    }
+    for (const rc of this.retirementContributions_) {
+      if (rc.customerId === customerId) rowFor(rc.createdAt).retirementContributionsMinor += rc.amountMinor
+    }
+    return [...byYear.values()].sort((a, b) => b.year - a.year)
   }
 
   activity(customerId: string): ActivityRow[] {

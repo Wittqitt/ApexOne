@@ -1,7 +1,24 @@
 import React from 'react'
 import { packageById } from '@apex/config'
+import type { AnnualSummary } from '@apex/financial-core'
 import { useStore } from '../store.js'
-import { Card, Stat, Disclaimer, fmt, cls } from '../ui.js'
+import { Card, Stat, Button, Disclaimer, fmt, cls } from '../ui.js'
+
+function csvEscape(v: string | number): string {
+  const s = String(v)
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const lines = [headers, ...rows].map((r) => r.map(csvEscape).join(','))
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 export default function Reports() {
   const { engine, customerId } = useStore()
@@ -9,6 +26,8 @@ export default function Reports() {
   const distributions = engine.listDistributions(customerId)
   const billing = engine.billingEvents(customerId)
   const ov = engine.overview(customerId)
+  const years = engine.annualSummaries(customerId)
+  const activity = engine.activity(customerId)
 
   const billed = fees.filter((f) => f.status === 'billed')
   const skipped = fees.filter((f) => f.status === 'skipped-insufficient-funds')
@@ -16,6 +35,33 @@ export default function Reports() {
   const totalNet = distributions.reduce((s, d) => s + d.netMinor, 0)
   const totalMembership = billing.reduce((s, b) => s + b.amountMinor, 0)
   const reconciled = engine.ledger.totalNet() === 0
+
+  const summaryCsv = () => {
+    const headers = ['Year', 'Deposits', 'Withdrawals', 'Distributions gross', 'Distributions net', 'Management fees', 'Contributions', 'Membership', 'Retirement contributions']
+    const rows = years.map((y) => [
+      y.year,
+      (y.depositsMinor / 100).toFixed(2),
+      (y.withdrawalsMinor / 100).toFixed(2),
+      (y.distributionsGrossMinor / 100).toFixed(2),
+      (y.distributionsNetMinor / 100).toFixed(2),
+      (y.feesMinor / 100).toFixed(2),
+      (y.contributionsMinor / 100).toFixed(2),
+      (y.membershipMinor / 100).toFixed(2),
+      (y.retirementContributionsMinor / 100).toFixed(2),
+    ])
+    downloadCsv(`apex-annual-statements-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows)
+  }
+
+  const activityCsv = () => {
+    const headers = ['Date', 'Description', 'Kind', 'Cash movement']
+    const rows = activity.map((a) => [
+      new Date(a.ts).toISOString(),
+      a.description,
+      a.kind,
+      (a.cashDeltaMinor / 100).toFixed(2),
+    ])
+    downloadCsv(`apex-activity-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows)
+  }
 
   return (
     <div className="page">
@@ -55,6 +101,57 @@ export default function Reports() {
             </tr>
           </tbody>
         </table>
+      </Card>
+
+      <Card
+        title="Annual statements"
+        subtitle="Calendar-year totals across cash, managed, brokerage, retirement and FX"
+        right={years.length > 0 && <Button variant="ghost" onClick={summaryCsv}>Export CSV</Button>}
+      >
+        {years.length === 0 && <p className="muted">No statement history yet. Complete deposits, distributions or fee cycles to build your annual summary.</p>}
+        {years.length > 0 && (
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Year</th>
+                <th className="right">Deposits</th>
+                <th className="right">Withdrawals</th>
+                <th className="right">Distributions (net)</th>
+                <th className="right">Management fees</th>
+                <th className="right">Contributions</th>
+                <th className="right">Membership</th>
+                <th className="right">Retirement</th>
+              </tr>
+            </thead>
+            <tbody>
+              {years.map((y: AnnualSummary) => (
+                <tr key={y.year}>
+                  <td><b>{y.year}</b></td>
+                  <td className="right pos">{fmt(y.depositsMinor)}</td>
+                  <td className="right neg">{fmt(y.withdrawalsMinor)}</td>
+                  <td className="right pos">{fmt(y.distributionsNetMinor)}</td>
+                  <td className="right neg">{fmt(y.feesMinor)}</td>
+                  <td className="right">{fmt(y.contributionsMinor)}</td>
+                  <td className="right">{fmt(y.membershipMinor)}</td>
+                  <td className="right">{fmt(y.retirementContributionsMinor)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="muted small">
+          Prototype tax-document stand-in: gross distributions per year correspond to the amounts that would appear on a 1099-DIV in production. No tax withholding is simulated.
+        </p>
+      </Card>
+
+      <Card
+        title="Exports"
+        subtitle="Download your records as CSV — produced locally from your account history"
+      >
+        <div className="btn-row">
+          <Button variant="ghost" onClick={activityCsv} disabled={activity.length === 0}>Download activity CSV</Button>
+          <Button variant="ghost" onClick={summaryCsv} disabled={years.length === 0}>Download annual statements CSV</Button>
+        </div>
       </Card>
 
       <Card title="Fee history" subtitle="Monthly AUM fees on managed portfolios — never on Apex Cash">
