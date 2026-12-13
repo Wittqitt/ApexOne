@@ -9,7 +9,7 @@ import type {
   PackageCode,
   WithdrawalStatus,
 } from '@apex/types'
-import { Ledger, LedgerError } from './ledger.js'
+import { Ledger, LedgerError, type JournalEntry } from './ledger.js'
 import { MarketSimulator } from './market.js'
 import { assertInt, scaledValue } from './money.js'
 import { syntheticHistory } from './valuation.js'
@@ -1011,6 +1011,29 @@ export class ApexEngine {
     return [...this.ops.values()]
       .filter((o) => o.customerId === customerId)
       .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  allCustomers(): Customer[] {
+    return [...this.customers.values()]
+  }
+
+  allOps(): Op[] {
+    return [...this.ops.values()].sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  allManagedAccounts(): ManagedAccount[] {
+    return [...this.managed.values()]
+  }
+
+  ledgerAccounts(): { accountId: string; balanceMinor: Minor }[] {
+    return this.ledger.accountBalances()
+  }
+
+  journalEntries(limit = 200): JournalEntry[] {
+    return this.ledger
+      .allEntries()
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, limit)
   }
 
   activity(customerId: string): ActivityRow[] {

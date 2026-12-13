@@ -127,6 +127,12 @@ export class Ledger {
     return [...this.entries.values()]
   }
 
+  accountBalances(): { accountId: string; balanceMinor: Minor }[] {
+    return [...this.byAccount.keys()]
+      .map((accountId) => ({ accountId, balanceMinor: this.balance(accountId) }))
+      .sort((a, b) => a.accountId.localeCompare(b.accountId))
+  }
+
   totalNet(): Minor {
     let sum = 0
     for (const e of this.entries.values()) {

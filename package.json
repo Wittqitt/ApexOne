@@ -9,7 +9,9 @@
   ],
   "scripts": {
     "dev": "npm run dev -w apps/web",
+    "dev:admin": "npm run dev -w apps/admin",
     "build": "npm run build -w apps/web",
+    "build:admin": "npm run build -w apps/admin",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
