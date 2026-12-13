@@ -133,12 +133,7 @@ export default function Fx() {
 
       <Card
         title="Open positions"
-        subtitle="Live simulated prices, margin and floating P/L"
-        right={
-          <Button variant="ghost" onClick={() => act(() => { engine.advanceMarket(1); engine.evaluateFxStops(customerId); engine.enforceFxStopOut(customerId) })}>
-            Advance market (1 day) & check stops
-          </Button>
-        }
+        subtitle="Live simulated prices, margin and floating P/L — risk monitoring and forced liquidation are handled by the Apex risk desk"
       >
         {positions.length === 0 && <p className="muted">No open FX positions.</p>}
         {positions.length > 0 && (

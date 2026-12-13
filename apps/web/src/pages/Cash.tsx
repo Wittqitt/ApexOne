@@ -39,11 +39,6 @@ export default function Cash({ go }: { go: (r: string) => void }) {
     }
   }
 
-  function act(fn: () => void) {
-    fn()
-    bump()
-  }
-
   return (
     <div className="page">
       <div className="stat-grid">
@@ -55,7 +50,7 @@ export default function Cash({ go }: { go: (r: string) => void }) {
       </div>
 
       <div className="grid-2">
-        <Card title="Deposit" subtitle="Simulated funding via ACH or wire">
+        <Card title="Deposit" subtitle="Requests are reviewed and settled by the Apex operations team">
           <Field label="Amount (USD)">
             <input
               type="number"
@@ -77,14 +72,14 @@ export default function Cash({ go }: { go: (r: string) => void }) {
             Deposit {fmt(depMinor)}
           </Button>
           <p className="muted small">
-            Deposits stay pending until settlement is confirmed — they are not available cash
-            until then. Pull-style deposits (ACH pull, checks) are tradeable on settlement but
-            not withdrawable until the collection hold expires, like Fidelity's
+            Deposits stay pending until the Apex operations team confirms settlement — they are
+            not available cash until then. Pull-style deposits (ACH pull, checks) become tradeable
+            on settlement but not withdrawable until the collection hold expires, like Fidelity's
             trade-vs-withdraw availability split.
           </p>
         </Card>
 
-        <Card title="Withdraw" subtitle="Available cash only — investments are untouched">
+        <Card title="Withdraw" subtitle="Requests are reviewed by the Apex operations team — available cash only">
           <Field label="Amount (USD)">
             <input
               type="number"
@@ -104,15 +99,16 @@ export default function Cash({ go }: { go: (r: string) => void }) {
             Withdraw {fmt(wdrMinor)}
           </Button>
           <p className="muted small">
-            To withdraw invested money, request a redemption from the portfolio first
-            (Managed Portfolios → Withdraw).
+            Approved withdrawals leave your account on completion (about 2 days). To withdraw
+            invested money, request a redemption from the portfolio first (Managed Portfolios →
+            Withdraw).
           </p>
         </Card>
       </div>
 
       <Card
         title="Cash operations"
-        subtitle="Confirm simulated settlement to move pending money to available cash"
+        subtitle="Deposit and withdrawal requests are reviewed and settled by Apex — you'll see status changes here"
         right={<Button variant="ghost" onClick={() => go('portfolios')}>Allocate cash to packages</Button>}
       >
         {ops.length === 0 && <p className="muted">No deposits or withdrawals yet.</p>}
@@ -154,17 +150,8 @@ export default function Cash({ go }: { go: (r: string) => void }) {
                       {op.status}
                     </span>
                   </td>
-                  <td className="right">
-                    {op.kind === 'deposit' && op.status === 'pending' && (
-                      <Button variant="ghost" onClick={() => act(() => engine.confirmDeposit(op.id))}>
-                        Simulate settlement
-                      </Button>
-                    )}
-                    {op.kind === 'withdrawal' && op.status === 'processing' && (
-                      <Button variant="ghost" onClick={() => act(() => engine.confirmWithdrawal(op.id))}>
-                        Simulate completion
-                      </Button>
-                    )}
+                  <td className="right muted small">
+                    {(op.status === 'pending' || op.status === 'processing') && 'In review — Apex operations'}
                   </td>
                 </tr>
               ))}

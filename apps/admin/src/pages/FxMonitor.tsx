@@ -5,8 +5,31 @@ export default function FxMonitor() {
   const { engine, bump } = useStore()
   const customers = engine.allCustomers()
 
+  const act = (fn: () => void) => {
+    try {
+      fn()
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : 'Operation failed')
+    }
+    bump()
+  }
+
   return (
     <div className="page">
+      <Card
+        title="Risk desk controls"
+        subtitle="Progress simulated time, evaluate stop-loss / take-profit orders and enforce stop-outs on margin calls"
+        right={
+          <div className="btn-row">
+            <Button variant="ghost" onClick={() => act(() => engine.advanceDay())}>Advance 1 day</Button>
+          </div>
+        }
+      >
+        <p className="muted small">
+          Margin call threshold {`<` }100% blocks new positions; stop-out closes the largest losing
+          position while margin level stays {`<` }50% (largest-loser-first, negative-balance protected).
+        </p>
+      </Card>
       {customers.map((c) => {
         const v = engine.fxValuation(c.id)
         const positions = engine.fxPositions(c.id)
@@ -26,6 +49,11 @@ export default function FxMonitor() {
                 {alerts.map((a) => a.message).join(' · ')}
               </div>
             )}
+            <div className="btn-row">
+              <Button variant="danger" onClick={() => act(() => engine.enforceFxStopOut(c.id))}>
+                Enforce stop-out
+              </Button>
+            </div>
             {positions.length > 0 && (
               <Table head={['Pair', 'Side', 'Notional', 'Entry', 'Current', 'Unrealized', 'SL', 'TP', 'Action']}>
                 {positions.map((p) => (

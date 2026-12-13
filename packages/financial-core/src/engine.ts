@@ -1463,6 +1463,22 @@ export class ApexEngine {
     }
   }
 
+  advanceDay(): void {
+    this.market.advance(1)
+    for (const acct of this.managed.values()) this.updateFeeBasis(acct)
+    for (const id of this.customers.keys()) {
+      this.evaluateFxStops(id)
+      this.enforceFxStopOut(id)
+      this.settleDistributions(id)
+      this.expireIndirectRollovers(id)
+      this.settleBrokerage(id)
+    }
+  }
+
+  runMonthForAll(): MonthSummary[] {
+    return [...this.customers.keys()].map((id) => this.runMonth(id))
+  }
+
   declareDistributions(customerId: string): DistributionRecord[] {
     this.assertCustomer(customerId)
     const declared: DistributionRecord[] = []

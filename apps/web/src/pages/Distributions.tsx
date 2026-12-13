@@ -36,29 +36,8 @@ export default function Distributions() {
       </div>
 
       <Card
-        title="Distribution engine"
-        subtitle="Run a simulated month to accrue income from portfolio yields, then declare distributions"
-        right={
-          <div className="btn-row">
-            <Button variant="ghost" onClick={() => act(() => engine.runMonth(customerId))}>
-              Run simulated month
-            </Button>
-            <Button onClick={() => act(() => engine.declareDistributions(customerId))}>
-              Declare distributions
-            </Button>
-            <Button
-              variant="gold"
-              onClick={() =>
-                act(() => {
-                  engine.advanceMarket(3)
-                  engine.settleDistributions(customerId)
-                })
-              }
-            >
-              Advance 3 days & settle payable
-            </Button>
-          </div>
-        }
+        title="Income & preferences"
+        subtitle="Income accrues as Apex manages your portfolios. Fund administration declares and pays distributions — you choose how each payout is handled."
       >
         {accounts.length === 0 && (
           <p className="muted">No managed portfolios yet — allocate capital to a package to start earning income.</p>

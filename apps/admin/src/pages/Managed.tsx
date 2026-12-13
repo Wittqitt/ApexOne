@@ -7,30 +7,49 @@ export default function Managed() {
   const accounts = engine.allManagedAccounts()
   const name = (id: string) => customers.find((c) => c.id === id)?.name ?? id
 
+  const act = (fn: () => void) => {
+    try {
+      fn()
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : 'Operation failed')
+    }
+    bump()
+  }
+
   return (
     <div className="page">
       <Card
-        title="Distribution declaration"
-        subtitle="Declares distributions for every eligible managed account of a customer"
+        title="Distribution declaration & settlement"
+        subtitle="Declare distributions for every eligible managed account, then pay them once the payable date arrives"
       >
-        <Table head={['Customer', 'Accrued income', 'Action']}>
-          {customers.map((c) => (
-            <tr key={c.id}>
-              <td>{c.name}</td>
-              <td className="right">{fmt(engine.overview(c.id).incomeAccruedMinor)}</td>
-              <td>
-                <Button
-                  variant="gold"
-                  onClick={() => {
-                    engine.declareDistributions(c.id)
-                    bump()
-                  }}
-                >
-                  Declare
-                </Button>
-              </td>
-            </tr>
-          ))}
+        <Table head={['Customer', 'Declared, awaiting payment', 'Accrued income', 'Action']}>
+          {customers.map((c) => {
+            const ov = engine.overview(c.id)
+            return (
+              <tr key={c.id}>
+                <td>{c.name}</td>
+                <td className="right">{fmt(ov.distributionsPendingMinor)}</td>
+                <td className="right">{fmt(ov.incomeAccruedMinor)}</td>
+                <td>
+                  <div className="btn-row">
+                    <Button
+                      variant="gold"
+                      onClick={() => act(() => engine.declareDistributions(c.id))}
+                    >
+                      Declare
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={ov.distributionsPendingMinor <= 0}
+                      onClick={() => act(() => engine.settleDistributions(c.id))}
+                    >
+                      Settle payable
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
         </Table>
       </Card>
       <Card title="Managed account administration" subtitle="Every individual managed portfolio on the platform">

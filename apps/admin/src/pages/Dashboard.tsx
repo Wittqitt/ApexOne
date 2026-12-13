@@ -12,6 +12,15 @@ export default function Dashboard({ go }: { go: (r: string) => void }) {
   const totalWealth = customers.reduce((s, c) => s + engine.overview(c.id).totalMinor, 0)
   const aum = engine.allManagedAccounts().reduce((s, a) => s + engine.portfolioValue(a.id, a.ownerId).totalMinor, 0)
 
+  const act = (fn: () => void) => {
+    try {
+      fn()
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : 'Operation failed')
+    }
+    bump()
+  }
+
   return (
     <div className="page">
       <div className="stat-grid">
@@ -20,6 +29,23 @@ export default function Dashboard({ go }: { go: (r: string) => void }) {
         <Stat label="Managed AUM" value={fmt(aum)} />
         <Stat label="Pending cash ops" value={String(pending.length)} tone={pending.length ? 'warn' : undefined} />
       </div>
+      <Card
+        title="Operations controls"
+        subtitle="Simulation clock and monthly cycle — market progress, fee billing, contributions, stops and settlement runs for every customer"
+        right={
+          <div className="btn-row">
+            <Button variant="ghost" onClick={() => act(() => engine.advanceDay())}>Advance 1 day</Button>
+            <Button variant="primary" onClick={() => act(() => engine.runMonthForAll())}>Run simulated month</Button>
+          </div>
+        }
+      >
+        <p className="muted small">
+          Customer actions (deposits, withdrawals, trades, allocations) arrive here as pending work.
+          Use these controls to progress time: daily settlement, FX stops and stop-outs, distribution
+          payable dates, rollover expiries and brokerage T+1 settlement, plus the full monthly cycle
+          (accruals, fee billing, contributions, membership billing).
+        </p>
+      </Card>
       <div className={net === 0 ? 'banner-ok' : 'banner-bad'}>
         {net === 0
           ? `Reconciliation OK — ledger balances to zero across ${entries.length} journal entries.`
