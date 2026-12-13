@@ -1,0 +1,214 @@
+import type { AssetClass, PackageCode, RiskLevel } from '@apex/types'
+
+export interface SecurityDef {
+  id: string
+  name: string
+  assetClass: AssetClass
+  price: number
+  vol: number
+  drift: number
+  liquid: boolean
+  valuationFrequency: 'daily' | 'quarterly'
+}
+
+export const SECURITIES: SecurityDef[] = [
+  { id: 'gov10y', name: 'US Treasury 10Y Bond', assetClass: 'govt_bonds', price: 100.25, vol: 0.004, drift: 0.0004, liquid: true, valuationFrequency: 'daily' },
+  { id: 'igcorp', name: 'IG Corporate Bond ETF', assetClass: 'corp_bonds', price: 105.4, vol: 0.006, drift: 0.0005, liquid: true, valuationFrequency: 'daily' },
+  { id: 'useq', name: 'US Total Market ETF', assetClass: 'us_equity', price: 252.1, vol: 0.012, drift: 0.006, liquid: true, valuationFrequency: 'daily' },
+  { id: 'intl', name: 'International Developed ETF', assetClass: 'intl_equity', price: 71.85, vol: 0.013, drift: 0.005, liquid: true, valuationFrequency: 'daily' },
+  { id: 'divg', name: 'Dividend Leaders ETF', assetClass: 'dividend_equity', price: 48.6, vol: 0.01, drift: 0.004, liquid: true, valuationFrequency: 'daily' },
+  { id: 'reit', name: 'Diversified REIT ETF', assetClass: 'real_estate', price: 89.3, vol: 0.014, drift: 0.004, liquid: true, valuationFrequency: 'daily' },
+  { id: 'privcr', name: 'Private Credit Sleeve', assetClass: 'private_credit', price: 100.0, vol: 0.005, drift: 0.005, liquid: false, valuationFrequency: 'quarterly' },
+  { id: 'priveq', name: 'Private Equity Sleeve', assetClass: 'private_equity', price: 100.0, vol: 0.018, drift: 0.008, liquid: false, valuationFrequency: 'quarterly' },
+  { id: 'vcsleeve', name: 'Venture Capital Sleeve', assetClass: 'venture_capital', price: 100.0, vol: 0.025, drift: 0.01, liquid: false, valuationFrequency: 'quarterly' },
+  { id: 'infra', name: 'Infrastructure Sleeve', assetClass: 'infrastructure', price: 100.0, vol: 0.01, drift: 0.005, liquid: false, valuationFrequency: 'quarterly' },
+  { id: 'casheq', name: 'Cash & Equivalents', assetClass: 'cash', price: 100.0, vol: 0, drift: 0, liquid: true, valuationFrequency: 'daily' },
+]
+
+export function securityById(id: string): SecurityDef {
+  const s = SECURITIES.find((s) => s.id === id)
+  if (!s) throw new Error(`unknown security: ${id}`)
+  return s
+}
+
+export interface TargetAlloc {
+  securityId: string
+  weightPct: number
+}
+
+export interface PackageDefinition {
+  id: PackageCode
+  name: string
+  code: string
+  minimumMinor: number
+  feeBpsAnnual: number | null
+  feeNote?: string
+  riskLevel: RiskLevel
+  horizon: string
+  description: string
+  targetAlloc: TargetAlloc[]
+}
+
+export const PACKAGES: PackageDefinition[] = [
+  {
+    id: 'preserve',
+    name: 'Apex Preserve',
+    code: '01',
+    minimumMinor: 100_000,
+    feeBpsAnnual: 75,
+    riskLevel: 'Conservative',
+    horizon: '3–5 years',
+    description:
+      'Capital preservation with relatively lower volatility: high-quality fixed income, liquid investments and conservative equity exposure.',
+    targetAlloc: [
+      { securityId: 'gov10y', weightPct: 35 },
+      { securityId: 'igcorp', weightPct: 30 },
+      { securityId: 'useq', weightPct: 10 },
+      { securityId: 'reit', weightPct: 5 },
+      { securityId: 'casheq', weightPct: 20 },
+    ],
+  },
+  {
+    id: 'balanced',
+    name: 'Apex Balanced',
+    code: '02',
+    minimumMinor: 100_000,
+    feeBpsAnnual: 85,
+    riskLevel: 'Moderate',
+    horizon: '5–7 years',
+    description:
+      'Balanced income and growth: diversified public equities, government and corporate bonds, and moderate alternative exposure.',
+    targetAlloc: [
+      { securityId: 'useq', weightPct: 30 },
+      { securityId: 'intl', weightPct: 15 },
+      { securityId: 'igcorp', weightPct: 20 },
+      { securityId: 'gov10y', weightPct: 15 },
+      { securityId: 'reit', weightPct: 10 },
+      { securityId: 'privcr', weightPct: 5 },
+      { securityId: 'casheq', weightPct: 5 },
+    ],
+  },
+  {
+    id: 'growth',
+    name: 'Apex Growth',
+    code: '03',
+    minimumMinor: 250_000,
+    feeBpsAnnual: 90,
+    riskLevel: 'Growth',
+    horizon: '7–10 years',
+    description:
+      'Long-term capital appreciation: higher equity allocation, growth-oriented ETFs and select private equity and venture exposure.',
+    targetAlloc: [
+      { securityId: 'useq', weightPct: 35 },
+      { securityId: 'intl', weightPct: 20 },
+      { securityId: 'priveq', weightPct: 15 },
+      { securityId: 'vcsleeve', weightPct: 8 },
+      { securityId: 'igcorp', weightPct: 7 },
+      { securityId: 'reit', weightPct: 5 },
+      { securityId: 'privcr', weightPct: 5 },
+      { securityId: 'casheq', weightPct: 5 },
+    ],
+  },
+  {
+    id: 'income',
+    name: 'Apex Income',
+    code: '04',
+    minimumMinor: 500_000,
+    feeBpsAnnual: 85,
+    riskLevel: 'Income',
+    horizon: '4–7 years',
+    description:
+      'Recurring income orientation: dividend-paying equities, fixed income, private credit and income-producing real estate. Quarterly distributions where earnings permit.',
+    targetAlloc: [
+      { securityId: 'divg', weightPct: 30 },
+      { securityId: 'gov10y', weightPct: 25 },
+      { securityId: 'igcorp', weightPct: 15 },
+      { securityId: 'privcr', weightPct: 15 },
+      { securityId: 'reit', weightPct: 10 },
+      { securityId: 'casheq', weightPct: 5 },
+    ],
+  },
+  {
+    id: 'institutional',
+    name: 'Apex Institutional',
+    code: '05',
+    minimumMinor: 2_500_000,
+    feeBpsAnnual: null,
+    feeNote: 'Custom — negotiated per mandate',
+    riskLevel: 'Advanced',
+    horizon: '10+ years',
+    description:
+      'Advanced strategy for higher-capital investors: broader eligible opportunities, deeper private-market exposure and customizable mandates.',
+    targetAlloc: [
+      { securityId: 'useq', weightPct: 25 },
+      { securityId: 'intl', weightPct: 15 },
+      { securityId: 'priveq', weightPct: 20 },
+      { securityId: 'vcsleeve', weightPct: 10 },
+      { securityId: 'privcr', weightPct: 15 },
+      { securityId: 'infra', weightPct: 10 },
+      { securityId: 'gov10y', weightPct: 5 },
+    ],
+  },
+]
+
+export function packageById(id: PackageCode): PackageDefinition {
+  const p = PACKAGES.find((p) => p.id === id)
+  if (!p) throw new Error(`unknown package: ${id}`)
+  return p
+}
+
+export interface FundDefinition {
+  id: string
+  name: string
+  nav: number
+  minimumMinor: number
+  strategy: string
+  inception: string
+  valuationFrequency: 'quarterly'
+}
+
+export const FUNDS: FundDefinition[] = [
+  {
+    id: 'aef',
+    name: 'Apex Endowment Fund (AEF)',
+    nav: 24.86,
+    minimumMinor: 100_000,
+    inception: 'Mar 2024',
+    valuationFrequency: 'quarterly',
+    strategy:
+      'Optional pooled endowment-style fund across public and private markets. Private sleeves are valued quarterly; the fund is separate from individual managed portfolios.',
+  },
+]
+
+export function fundById(id: string): FundDefinition {
+  const f = FUNDS.find((f) => f.id === id)
+  if (!f) throw new Error(`unknown fund: ${id}`)
+  return f
+}
+
+export const DISTRIBUTION_SCHEDULE = 'quarterly'
+
+export interface JurisdictionDef {
+  code: string
+  name: string
+  fxMaxLeverageMajor: number
+  fxMaxLeverageMinor: number
+}
+
+export const JURISDICTIONS: JurisdictionDef[] = [
+  { code: 'US', name: 'United States', fxMaxLeverageMajor: 50, fxMaxLeverageMinor: 20 },
+]
+
+export const ASSET_COLORS: Record<AssetClass, string> = {
+  govt_bonds: '#3B6EA5',
+  corp_bonds: '#5B8BC0',
+  us_equity: '#0B1F3A',
+  intl_equity: '#2F855A',
+  dividend_equity: '#157F3D',
+  real_estate: '#C9A227',
+  private_credit: '#7C5CBF',
+  private_equity: '#9F7AEA',
+  venture_capital: '#B375C9',
+  infrastructure: '#8A6D3B',
+  cash: '#8B95A5',
+}
