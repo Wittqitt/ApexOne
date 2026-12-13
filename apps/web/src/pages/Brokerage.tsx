@@ -36,7 +36,8 @@ export default function Brokerage() {
   return (
     <div className="page">
       <div className="stat-grid">
-        <Stat label="Brokerage cash" value={fmt(balance)} sub="self-directed funds" />
+        <Stat label="Brokerage cash" value={fmt(balance)} sub="settled funds" />
+        <Stat label="Unsettled proceeds" value={fmt(valuation.unsettledMinor)} sub="sale proceeds settling T+1" />
         <Stat label="Positions value" value={fmt(valuation.positionsValueMinor)} sub={`${positions.length} holding${positions.length === 1 ? '' : 's'}`} />
         <Stat label="Account total" value={fmt(valuation.totalMinor)} sub="cash + positions" />
         <Stat

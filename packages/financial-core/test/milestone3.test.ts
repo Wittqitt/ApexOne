@@ -39,8 +39,13 @@ describe('Apex Brokerage', () => {
     const pos = engine.brokeragePositions(c.id)[0]
     expect(pos.securityId).toBe('useq')
     expect(pos.valueMinor).toBeGreaterThan(0)
+    const cashAfterBuy = engine.brokerageBalance(c.id)
     const sell = engine.placeBrokerageOrder(c.id, 'sell', 'useq', Math.floor(pos.valueMinor / 2))
     expect(sell.unitsMicro).toBeGreaterThan(0)
+    expect(engine.brokerageUnsettledMinor(c.id)).toBeGreaterThan(0)
+    expect(engine.brokerageBalance(c.id)).toBe(cashAfterBuy)
+    engine.market.advance(1)
+    expect(engine.settleBrokerage(c.id)).toBeGreaterThan(0)
     expect(engine.brokerageBalance(c.id)).toBeGreaterThan(150_000)
     expect(engine.ledger.totalNet()).toBe(0)
   })
@@ -113,7 +118,13 @@ describe('Retirement', () => {
     expect(engine.balances(c.id).availableMinor).toBe(cashBefore - 50_000)
     expect(engine.retirementValue(roth.id, c.id).cashMinor).toBe(50_000)
     expect(engine.retirementContributions(c.id)).toHaveLength(1)
-    expect(codeOf(() => engine.contributeRetirement(c.id, roth.id, 100_000_000))).toBe('INSUFFICIENT_FUNDS')
+    expect(codeOf(() => engine.contributeRetirement(c.id, roth.id, 700_000))).toBe('INVALID_AMOUNT')
+    const e2 = new ApexEngine(17)
+    const c2 = e2.registerCustomer('Small Saver', 'small@example.com')
+    const dep2 = e2.deposit(c2.id, 100_000, { method: 'ach' })
+    e2.confirmDeposit(dep2.id)
+    const roth2 = e2.openRetirementAccount(c2.id, 'roth')
+    expect(codeOf(() => e2.contributeRetirement(c2.id, roth2.id, 600_000))).toBe('INSUFFICIENT_FUNDS')
   })
 
   it('demonstrates the rollover funding source', () => {

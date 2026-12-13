@@ -1,4 +1,4 @@
-import { CURRENCY_PAIRS, FUNDS, JURISDICTIONS, MEMBERSHIP_PLANS, PACKAGES, SECURITIES, fundById, packageById, pairById, securityById, type CurrencyPairDef, type PackageDefinition } from '@apex/config'
+import { CURRENCY_PAIRS, DEPOSIT_HOLD_DAYS, FUNDS, FX_RISK_LIMITS, JURISDICTIONS, MEMBERSHIP_PLANS, PACKAGES, RETIREMENT_RULES, SECURITIES, WITHDRAWAL_ARRIVAL_DAYS, fundById, packageById, pairById, securityById, type CurrencyPairDef, type PackageDefinition } from '@apex/config'
 import type {
   ContributionFrequency,
   DepositStatus,
@@ -38,6 +38,8 @@ export interface DepositOp {
   amountMinor: Minor
   method: string
   status: DepositStatus
+  holdDays: number
+  availableStep?: number
   entryId?: string
   idempotencyKey?: string
   createdAt: number
@@ -50,6 +52,8 @@ export interface WithdrawalOp {
   amountMinor: Minor
   destination: string
   status: WithdrawalStatus
+  requestedStep: number
+  expectedArrivalStep: number
   reservationEntryId?: string
   idempotencyKey?: string
   createdAt: number
@@ -118,10 +122,18 @@ export interface BrokeragePosition {
 
 export interface BrokerageValuation {
   cashMinor: Minor
+  unsettledMinor: Minor
   positionsValueMinor: Minor
   costMinor: Minor
   unrealizedMinor: Minor
   totalMinor: Minor
+}
+
+export interface BrokerageSettlement {
+  id: string
+  customerId: string
+  amountMinor: Minor
+  settleStep: number
 }
 
 export interface RetirementAccount {
@@ -140,6 +152,20 @@ export interface RetirementContribution {
   customerId: string
   amountMinor: Minor
   source: 'contribution' | 'rollover'
+  step: number
+  idempotencyKey?: string
+  createdAt: number
+}
+
+export interface IndirectRolloverOp {
+  id: string
+  kind: 'indirect-rollover'
+  customerId: string
+  accountId: string
+  amountMinor: Minor
+  status: 'pending' | 'completed' | 'expired'
+  requestedStep: number
+  deadlineStep: number
   idempotencyKey?: string
   createdAt: number
 }
@@ -182,6 +208,7 @@ export interface FxTradeRecord {
   unitsMicro: number
   priceMilli: number
   realizedMinor: Minor
+  forced?: boolean
   createdAt: number
 }
 
@@ -216,7 +243,12 @@ export interface DistributionRecord {
   withheldMinor: Minor
   netMinor: Minor
   method: DistributionMethod
-  status: 'paid'
+  status: 'declared' | 'paid'
+  declarationStep: number
+  recordStep: number
+  exDividendStep: number
+  payableStep: number
+  settledEntryId?: string
   createdAt: number
 }
 
@@ -303,6 +335,11 @@ export interface MonthSummary {
   contributionsProcessed: number
   membershipBilledMinor: Minor
   fxStopsClosed: number
+  fxStopOutsClosed: number
+  distributionsPaid: number
+  distributionsPaidMinor: Minor
+  rolloversExpired: number
+  brokerageSettledMinor: Minor
 }
 
 export interface Lot {
@@ -319,6 +356,9 @@ export interface ManagedAccount {
   distributionPreference: DistributionMethod
   incomeAccruedMinor: Minor
   lastAccrualStep: number
+  feeBasisValueDaysMinor: number
+  feeBasisDays: number
+  feeBasisStep: number
   createdAt: number
 }
 
@@ -332,6 +372,7 @@ export interface FundInvestment {
 
 export interface CashBalances {
   availableMinor: Minor
+  withdrawableMinor: Minor
   pendingInMinor: Minor
   reservedMinor: Minor
 }
@@ -348,6 +389,7 @@ export interface PortfolioValuation {
 export interface Overview {
   cash: CashBalances
   incomeAccruedMinor: Minor
+  distributionsPendingMinor: Minor
   brokerageValueMinor: Minor
   retirementValueMinor: Minor
   fxEquityMinor: Minor
@@ -379,6 +421,7 @@ export interface ActivityRow {
 
 export interface DepositOptions {
   method?: string
+  holdDays?: number
   simulateFailure?: boolean
   idempotencyKey?: string
 }
@@ -427,11 +470,13 @@ export class ApexEngine {
   private goals_: WealthGoal[] = []
   private brokerageLotsByCustomer = new Map<string, Lot[]>()
   private brokerageOrders_: BrokerageOrder[] = []
+  private brokerageSettlements_: BrokerageSettlement[] = []
   private orderByKey = new Map<string, BrokerageOrder>()
   private watchlists = new Map<string, string[]>()
   private retirementAccounts_ = new Map<string, RetirementAccount>()
   private retirementByKey = new Map<string, string>()
   private retirementContributions_: RetirementContribution[] = []
+  private indirectRollovers: IndirectRolloverOp[] = []
   private fxPositions_: FxPosition[] = []
   private fxTrades_: FxTradeRecord[] = []
   private seq = 1
@@ -452,6 +497,7 @@ export class ApexEngine {
     feeRevenue: () => 'platform:fee-revenue',
     externalDistributions: () => 'external:distributions',
     brokerageCash: (cid: string) => `brokerage:cash:${cid}`,
+    brokerageUnsettled: (cid: string) => `brokerage:unsettled:${cid}`,
     brokeragePositions: (cid: string) => `brokerage:positions:${cid}`,
     brokerageRealized: (cid: string) => `brokerage:realized:${cid}`,
     retirementCash: (rId: string) => `retirement:cash:${rId}`,
@@ -494,8 +540,16 @@ export class ApexEngine {
   balances(customerId: string): CashBalances {
     this.assertCustomer(customerId)
     const cashId = this.cashAccountId(customerId)
+    const step = this.market.currentStep()
+    const availableMinor = this.ledger.balance(this.acc.cashAvailable(cashId))
+    let heldMinor = 0
+    for (const op of this.ops.values()) {
+      if (op.kind !== 'deposit' || op.customerId !== customerId || op.status !== 'completed') continue
+      if (op.availableStep != null && op.availableStep > step) heldMinor += op.amountMinor
+    }
     return {
-      availableMinor: this.ledger.balance(this.acc.cashAvailable(cashId)),
+      availableMinor,
+      withdrawableMinor: availableMinor - heldMinor,
       pendingInMinor: this.ledger.balance(this.acc.cashPendingIn(cashId)),
       reservedMinor: this.ledger.balance(this.acc.cashReserved(cashId)),
     }
@@ -511,6 +565,7 @@ export class ApexEngine {
     }
     const cashId = this.cashAccountId(customerId)
     const method = opts.method ?? 'ach'
+    const holdDays = opts.holdDays ?? DEPOSIT_HOLD_DAYS[method] ?? 0
     const op: DepositOp = {
       id: this.id('dep'),
       kind: 'deposit',
@@ -518,6 +573,7 @@ export class ApexEngine {
       amountMinor,
       method,
       status: 'pending',
+      holdDays,
       ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
       createdAt: Date.now(),
     }
@@ -553,6 +609,7 @@ export class ApexEngine {
       idempotencyKey: `${op.id}:confirm`,
     })
     op.status = 'completed'
+    op.availableStep = this.market.currentStep() + op.holdDays
     return op
   }
 
@@ -565,11 +622,15 @@ export class ApexEngine {
       if (existing) return existing as WithdrawalOp
     }
     const cashId = this.cashAccountId(customerId)
-    const available = this.ledger.balance(this.acc.cashAvailable(cashId))
-    if (amountMinor > available) {
-      throw new ApexError('INSUFFICIENT_FUNDS', `available cash ${available} is less than ${amountMinor}`)
+    const withdrawable = this.balances(customerId).withdrawableMinor
+    if (amountMinor > withdrawable) {
+      throw new ApexError(
+        'INSUFFICIENT_FUNDS',
+        `withdrawable cash ${withdrawable} is less than ${amountMinor} (deposits under collection hold are not withdrawable)`,
+      )
     }
     const destination = opts.destination ?? 'Bank ••1234'
+    const step = this.market.currentStep()
     const op: WithdrawalOp = {
       id: this.id('wdr'),
       kind: 'withdrawal',
@@ -577,6 +638,8 @@ export class ApexEngine {
       amountMinor,
       destination,
       status: 'processing',
+      requestedStep: step,
+      expectedArrivalStep: step + WITHDRAWAL_ARRIVAL_DAYS,
       ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
       createdAt: Date.now(),
     }
@@ -657,6 +720,9 @@ export class ApexEngine {
       distributionPreference: 'cash',
       incomeAccruedMinor: 0,
       lastAccrualStep: this.market.currentStep(),
+      feeBasisValueDaysMinor: 0,
+      feeBasisDays: 0,
+      feeBasisStep: this.market.currentStep(),
       createdAt: Date.now(),
     }
     this.managed.set(acct.id, acct)
@@ -687,6 +753,7 @@ export class ApexEngine {
       throw new ApexError('INSUFFICIENT_FUNDS', `available cash ${available} is less than ${amountMinor}`)
     }
     const acct = this.getOrCreateManaged(customerId, packageId)
+    this.updateFeeBasis(acct)
     const op: AllocationOp = {
       id: this.id('alc'),
       kind: 'allocation',
@@ -783,6 +850,7 @@ export class ApexEngine {
       if (existing) return existing as RedemptionOp
     }
     const valuation = this.portfolioValue(managedAccountId, customerId)
+    this.updateFeeBasis(acct)
     if (amountMinor > valuation.liquidValueMinor) {
       throw new ApexError(
         'INSUFFICIENT_LIQUIDITY',
@@ -985,6 +1053,9 @@ export class ApexEngine {
       0,
     )
     const fxEquityMinor = this.fxValuation(customerId).equityMinor
+    const distributionsPendingMinor = this.distributions
+      .filter((d) => d.customerId === customerId && d.status === 'declared')
+      .reduce((s, d) => s + d.netMinor, 0)
     const totalMinor =
       cash.availableMinor +
       cash.pendingInMinor +
@@ -997,6 +1068,7 @@ export class ApexEngine {
     return {
       cash,
       incomeAccruedMinor,
+      distributionsPendingMinor,
       brokerageValueMinor,
       retirementValueMinor,
       fxEquityMinor,
@@ -1083,6 +1155,16 @@ export class ApexEngine {
     return syntheticHistory(hashSeed(acct.id), value)
   }
 
+  private updateFeeBasis(acct: ManagedAccount): void {
+    const step = this.market.currentStep()
+    const days = step - acct.feeBasisStep
+    if (days <= 0) return
+    const value = this.portfolioValue(acct.id, acct.ownerId).totalMinor
+    acct.feeBasisValueDaysMinor += value * days
+    acct.feeBasisDays += days
+    acct.feeBasisStep = step
+  }
+
   private accrueIncomeFor(acct: ManagedAccount): Minor {
     const days = this.market.currentStep() - acct.lastAccrualStep
     if (days <= 0) return 0
@@ -1097,10 +1179,16 @@ export class ApexEngine {
     return income
   }
 
+  advanceMarket(count = 1): void {
+    this.market.advance(count)
+    for (const acct of this.managed.values()) this.updateFeeBasis(acct)
+  }
+
   runMonth(customerId: string): MonthSummary {
     this.assertCustomer(customerId)
     const days = 30
     this.market.advance(days)
+    for (const acct of this.managed.values()) this.updateFeeBasis(acct)
     const step = this.market.currentStep()
 
     let incomeAccruedMinor = 0
@@ -1113,8 +1201,8 @@ export class ApexEngine {
     for (const acct of this.managedAccounts(customerId)) {
       const pkg = packageById(acct.packageId)
       if (pkg.feeBpsAnnual == null) continue
-      const value = this.portfolioValue(acct.id, customerId).totalMinor
-      const fee = Math.round((value * pkg.feeBpsAnnual) / 10_000 / 12)
+      const value = acct.feeBasisDays > 0 ? Math.round(acct.feeBasisValueDaysMinor / acct.feeBasisDays) : this.portfolioValue(acct.id, customerId).totalMinor
+      const fee = Math.round((acct.feeBasisValueDaysMinor * pkg.feeBpsAnnual) / (10_000 * 365))
       if (fee <= 0) continue
       const cashId = this.cashAccountId(customerId)
       const available = this.ledger.balance(this.acc.cashAvailable(cashId))
@@ -1144,6 +1232,8 @@ export class ApexEngine {
         feesSkipped += 1
       }
       this.fees.push(record)
+      acct.feeBasisValueDaysMinor = 0
+      acct.feeBasisDays = 0
     }
 
     let contributionsMinor = 0
@@ -1186,6 +1276,10 @@ export class ApexEngine {
     }
 
     const fxStopsClosed = this.evaluateFxStops(customerId).length
+    const fxStopOutsClosed = this.enforceFxStopOut(customerId).length
+    const distributionsPaid = this.settleDistributions(customerId)
+    const rolloversExpired = this.expireIndirectRollovers(customerId).length
+    const brokerageSettledMinor = this.settleBrokerage(customerId)
 
     return {
       step,
@@ -1197,12 +1291,16 @@ export class ApexEngine {
       contributionsProcessed,
       membershipBilledMinor,
       fxStopsClosed,
+      fxStopOutsClosed,
+      distributionsPaid: distributionsPaid.length,
+      distributionsPaidMinor: distributionsPaid.reduce((s, d) => s + d.netMinor, 0),
+      rolloversExpired,
+      brokerageSettledMinor,
     }
   }
 
   declareDistributions(customerId: string): DistributionRecord[] {
     this.assertCustomer(customerId)
-    const cashId = this.cashAccountId(customerId)
     const declared: DistributionRecord[] = []
     for (const acct of this.managedAccounts(customerId)) {
       const periodDays = this.market.currentStep() - acct.lastAccrualStep
@@ -1211,7 +1309,7 @@ export class ApexEngine {
       if (gross <= 0) continue
       const withheld = 0
       const net = gross - withheld
-      const pkg = packageById(acct.packageId)
+      const step = this.market.currentStep()
       const record: DistributionRecord = {
         id: this.id('dis'),
         kind: 'distribution',
@@ -1224,28 +1322,12 @@ export class ApexEngine {
         withheldMinor: withheld,
         netMinor: net,
         method: acct.distributionPreference,
-        status: 'paid',
+        status: 'declared',
+        declarationStep: step,
+        recordStep: step + 1,
+        exDividendStep: step + 1,
+        payableStep: step + 3,
         createdAt: Date.now(),
-      }
-      if (acct.distributionPreference === 'cash') {
-        this.ledger.post({
-          description: `Distribution paid to Apex Cash (${pkg.name})`,
-          lines: [
-            { accountId: this.acc.cashAvailable(cashId), amountMinor: net },
-            { accountId: this.acc.externalDistributions(), amountMinor: -net },
-          ],
-          idempotencyKey: `${record.id}:pay`,
-        })
-      } else {
-        this.ledger.post({
-          description: `Distribution reinvested (${pkg.name})`,
-          lines: [
-            { accountId: this.acc.managedCash(acct.id), amountMinor: net },
-            { accountId: this.acc.externalDistributions(), amountMinor: -net },
-          ],
-          idempotencyKey: `${record.id}:reinv`,
-        })
-        this.executeMandate(acct, net, record.id)
       }
       acct.incomeAccruedMinor = 0
       acct.lastAccrualStep = this.market.currentStep()
@@ -1253,6 +1335,48 @@ export class ApexEngine {
       declared.push(record)
     }
     return declared
+  }
+
+  settleDistributions(customerId: string): DistributionRecord[] {
+    this.assertCustomer(customerId)
+    const cashId = this.cashAccountId(customerId)
+    const step = this.market.currentStep()
+    const settled: DistributionRecord[] = []
+    for (const record of this.distributions) {
+      if (record.customerId !== customerId || record.status !== 'declared') continue
+      if (record.payableStep > step) continue
+      const pkg = packageById(record.packageId)
+      const net = record.netMinor
+      if (record.method === 'cash') {
+        const { entry } = this.ledger.post({
+          description: `Distribution paid to Apex Cash (${pkg.name})`,
+          lines: [
+            { accountId: this.acc.cashAvailable(cashId), amountMinor: net },
+            { accountId: this.acc.externalDistributions(), amountMinor: -net },
+          ],
+          idempotencyKey: `${record.id}:pay`,
+        })
+        record.settledEntryId = entry.id
+      } else {
+        const { entry } = this.ledger.post({
+          description: `Distribution reinvested (${pkg.name})`,
+          lines: [
+            { accountId: this.acc.managedCash(record.managedAccountId), amountMinor: net },
+            { accountId: this.acc.externalDistributions(), amountMinor: -net },
+          ],
+          idempotencyKey: `${record.id}:reinv`,
+        })
+        record.settledEntryId = entry.id
+        const acct = this.managed.get(record.managedAccountId)
+        if (acct) {
+          this.updateFeeBasis(acct)
+          this.executeMandate(acct, net, record.id)
+        }
+      }
+      record.status = 'paid'
+      settled.push(record)
+    }
+    return settled
   }
 
   setDistributionPreference(customerId: string, managedAccountId: string, method: DistributionMethod): ManagedAccount {
@@ -1531,16 +1655,43 @@ export class ApexEngine {
   brokerageValue(customerId: string): BrokerageValuation {
     this.assertCustomer(customerId)
     const cashMinor = this.brokerageBalance(customerId)
+    const unsettledMinor = this.brokerageUnsettledMinor(customerId)
     const positions = this.brokeragePositions(customerId)
     const positionsValueMinor = positions.reduce((s, p) => s + p.valueMinor, 0)
     const costMinor = positions.reduce((s, p) => s + p.costMinor, 0)
     return {
       cashMinor,
+      unsettledMinor,
       positionsValueMinor,
       costMinor,
       unrealizedMinor: positionsValueMinor - costMinor,
-      totalMinor: cashMinor + positionsValueMinor,
+      totalMinor: cashMinor + unsettledMinor + positionsValueMinor,
     }
+  }
+
+  brokerageUnsettledMinor(customerId: string): Minor {
+    this.assertCustomer(customerId)
+    return this.ledger.balance(this.acc.brokerageUnsettled(customerId))
+  }
+
+  settleBrokerage(customerId: string): Minor {
+    this.assertCustomer(customerId)
+    const step = this.market.currentStep()
+    let settledMinor = 0
+    for (const s of [...this.brokerageSettlements_]) {
+      if (s.customerId !== customerId || s.settleStep > step) continue
+      this.ledger.post({
+        description: 'Brokerage sale proceeds settled (T+1)',
+        lines: [
+          { accountId: this.acc.brokerageCash(customerId), amountMinor: s.amountMinor },
+          { accountId: this.acc.brokerageUnsettled(customerId), amountMinor: -s.amountMinor },
+        ],
+        idempotencyKey: `${s.id}:settle`,
+      })
+      this.brokerageSettlements_ = this.brokerageSettlements_.filter((x) => x.id !== s.id)
+      settledMinor += s.amountMinor
+    }
+    return settledMinor
   }
 
   fundBrokerage(customerId: string, amountMinor: Minor, opts: IdempotencyOptions = {}): void {
@@ -1636,6 +1787,7 @@ export class ApexEngine {
         throw new ApexError('INSUFFICIENT_FUNDS', `position value ${held} is less than ${amountMinor}`)
       }
       const fraction = amountMinor / held
+      let saleProceeds = 0
       for (const lot of lots.filter((l) => l.securityId === securityId && l.unitsMicro > 0)) {
         const sellUnits = Math.min(lot.unitsMicro, Math.round(lot.unitsMicro * fraction))
         if (sellUnits <= 0) continue
@@ -1645,7 +1797,7 @@ export class ApexEngine {
         this.ledger.post({
           description: `Brokerage sell ${security.name}`,
           lines: [
-            { accountId: this.acc.brokerageCash(customerId), amountMinor: proceeds },
+            { accountId: this.acc.brokerageUnsettled(customerId), amountMinor: proceeds },
             { accountId: this.acc.brokeragePositions(customerId), amountMinor: -costSold },
             { accountId: this.acc.brokerageRealized(customerId), amountMinor: -realized },
           ],
@@ -1654,6 +1806,15 @@ export class ApexEngine {
         lot.unitsMicro -= sellUnits
         lot.costMinor -= costSold
         totalUnits += sellUnits
+        saleProceeds += proceeds
+      }
+      if (saleProceeds > 0) {
+        this.brokerageSettlements_.push({
+          id: this.id('bst'),
+          customerId,
+          amountMinor: saleProceeds,
+          settleStep: this.market.currentStep() + 1,
+        })
       }
       for (const lot of lots) {
         if (lot.securityId === securityId && lot.unitsMicro === 0) lot.costMinor = 0
@@ -1757,6 +1918,18 @@ export class ApexEngine {
     const acct = this.retirementAccount(accountId, customerId)
     assertInt(amountMinor, 'retirement contribution amount')
     if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'retirement contribution must be positive')
+    const step = this.market.currentStep()
+    if (source === 'contribution') {
+      const used = this.retirementContributions_
+        .filter((c) => c.customerId === customerId && c.source === 'contribution' && c.step > step - 365)
+        .reduce((s, c) => s + c.amountMinor, 0)
+      if (used + amountMinor > RETIREMENT_RULES.contributionLimitMinor) {
+        throw new ApexError(
+          'INVALID_AMOUNT',
+          `annual IRA contribution limit is ${RETIREMENT_RULES.contributionLimitMinor}; ${used} already contributed in the last 365 days`,
+        )
+      }
+    }
     const cashId = this.cashAccountId(customerId)
     const available = this.ledger.balance(this.acc.cashAvailable(cashId))
     if (amountMinor > available) {
@@ -1777,11 +1950,98 @@ export class ApexEngine {
       customerId,
       amountMinor,
       source,
+      step,
       ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
       createdAt: Date.now(),
     }
     this.retirementContributions_.push(record)
     return record
+  }
+
+  requestIndirectRollover(
+    customerId: string,
+    accountId: string,
+    amountMinor: Minor,
+    opts: IdempotencyOptions = {},
+  ): IndirectRolloverOp {
+    this.retirementAccount(accountId, customerId)
+    assertInt(amountMinor, 'rollover amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'rollover must be positive')
+    if (opts.idempotencyKey) {
+      const existing = this.indirectRollovers.find((r) => r.idempotencyKey === opts.idempotencyKey)
+      if (existing) return existing
+    }
+    const step = this.market.currentStep()
+    const lastCompleted = this.indirectRollovers
+      .filter((r) => r.customerId === customerId && r.status === 'completed' && r.requestedStep > step - RETIREMENT_RULES.indirectRolloverGapDays)
+    if (lastCompleted.length > 0) {
+      throw new ApexError('INVALID_STATE', 'only one indirect IRA-to-IRA rollover is allowed per 12 months')
+    }
+    if (this.indirectRollovers.some((r) => r.customerId === customerId && r.status === 'pending')) {
+      throw new ApexError('INVALID_STATE', 'an indirect rollover is already pending')
+    }
+    const op: IndirectRolloverOp = {
+      id: this.id('iro'),
+      kind: 'indirect-rollover',
+      customerId,
+      accountId,
+      amountMinor,
+      status: 'pending',
+      requestedStep: step,
+      deadlineStep: step + RETIREMENT_RULES.indirectRolloverDays,
+      ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+      createdAt: Date.now(),
+    }
+    this.indirectRollovers.push(op)
+    return op
+  }
+
+  confirmIndirectRollover(opId: string): IndirectRolloverOp {
+    const op = this.indirectRollovers.find((r) => r.id === opId)
+    if (!op) throw new ApexError('NOT_FOUND', `indirect rollover ${opId} not found`)
+    if (op.status !== 'pending') throw new ApexError('INVALID_STATE', `indirect rollover is ${op.status}`)
+    if (this.market.currentStep() > op.deadlineStep) {
+      op.status = 'expired'
+      throw new ApexError('INVALID_STATE', `60-day rollover window expired; distribution is taxable`)
+    }
+    this.ledger.post({
+      description: 'Indirect IRA rollover redeposited',
+      lines: [
+        { accountId: this.acc.retirementCash(op.accountId), amountMinor: op.amountMinor },
+        { accountId: 'external:funding:rollover', amountMinor: -op.amountMinor },
+      ],
+      idempotencyKey: `${op.id}:deposit`,
+    })
+    this.retirementContributions_.push({
+      id: this.id('rcn'),
+      kind: 'retirement-contribution',
+      accountId: op.accountId,
+      customerId: op.customerId,
+      amountMinor: op.amountMinor,
+      source: 'rollover',
+      step: this.market.currentStep(),
+      createdAt: Date.now(),
+    })
+    op.status = 'completed'
+    return op
+  }
+
+  expireIndirectRollovers(customerId: string): IndirectRolloverOp[] {
+    const step = this.market.currentStep()
+    const expired: IndirectRolloverOp[] = []
+    for (const op of this.indirectRollovers) {
+      if (op.customerId !== customerId || op.status !== 'pending') continue
+      if (op.deadlineStep < step) {
+        op.status = 'expired'
+        expired.push(op)
+      }
+    }
+    return expired
+  }
+
+  indirectRolloverOps(customerId: string): IndirectRolloverOp[] {
+    this.assertCustomer(customerId)
+    return this.indirectRollovers.filter((r) => r.customerId === customerId)
   }
 
   investRetirement(
@@ -1932,6 +2192,13 @@ export class ApexEngine {
     if (side !== 'long' && side !== 'short') throw new ApexError('INVALID_AMOUNT', 'side must be long or short')
     assertInt(notionalMinor, 'FX notional')
     if (notionalMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'FX notional must be positive')
+    const marginLevel = this.fxValuation(customerId).marginLevelPct
+    if (marginLevel != null && marginLevel < FX_RISK_LIMITS.marginCallPct) {
+      throw new ApexError(
+        'INVALID_STATE',
+        `margin call — margin level ${marginLevel}% is below ${FX_RISK_LIMITS.marginCallPct}%: close positions or add funds before opening new trades`,
+      )
+    }
     const leverage = this.fxLeverage(customerId, pair)
     const marginMinor = Math.max(1, Math.round(notionalMinor / leverage))
     const fxCash = this.ledger.balance(this.acc.fxCash(customerId))
@@ -1986,7 +2253,7 @@ export class ApexEngine {
     return this.settleFxPosition(position, this.market.fxPriceMilli(position.pairId))
   }
 
-  private settleFxPosition(position: FxPosition, priceMilli: number): FxTradeRecord {
+  private settleFxPosition(position: FxPosition, priceMilli: number, forced = false): FxTradeRecord {
     const pl = this.fxPlMinor(position, priceMilli)
     const pair = pairById(position.pairId)
     this.ledger.post({
@@ -2008,10 +2275,25 @@ export class ApexEngine {
       unitsMicro: position.unitsMicro,
       priceMilli,
       realizedMinor: pl,
+      ...(forced ? { forced: true } : {}),
       createdAt: Date.now(),
     }
     this.fxTrades_.push(record)
     return record
+  }
+
+  enforceFxStopOut(customerId: string): FxTradeRecord[] {
+    this.assertCustomer(customerId)
+    const closed: FxTradeRecord[] = []
+    for (;;) {
+      const { marginLevelPct } = this.fxValuation(customerId)
+      if (marginLevelPct == null || marginLevelPct >= FX_RISK_LIMITS.stopOutPct) break
+      const positions = this.fxPositions(customerId)
+      if (positions.length === 0) break
+      const worst = positions.reduce((a, b) => (b.unrealizedMinor < a.unrealizedMinor ? b : a))
+      closed.push(this.settleFxPosition(this.fxPositions_.find((p) => p.id === worst.id)!, worst.currentPriceMilli, true))
+    }
+    return closed
   }
 
   setFxStops(customerId: string, positionId: string, stops: FxStopOptions): FxPosition {
@@ -2060,8 +2342,11 @@ export class ApexEngine {
   fxRiskAlerts(customerId: string): FxRiskAlert[] {
     const { marginLevelPct } = this.fxValuation(customerId)
     if (marginLevelPct == null) return []
-    if (marginLevelPct < 50) {
-      return [{ level: 'critical', message: `Margin level ${marginLevelPct}% — stop-out territory. Reduce exposure or add funds.` }]
+    if (marginLevelPct < FX_RISK_LIMITS.stopOutPct) {
+      return [{ level: 'critical', message: `Margin level ${marginLevelPct}% — below the ${FX_RISK_LIMITS.stopOutPct}% stop-out floor. Positions will be force-closed.` }]
+    }
+    if (marginLevelPct < FX_RISK_LIMITS.marginCallPct) {
+      return [{ level: 'critical', message: `Margin call — margin level ${marginLevelPct}% is below ${FX_RISK_LIMITS.marginCallPct}%. New trades are blocked.` }]
     }
     if (marginLevelPct < 150) {
       return [{ level: 'warn', message: `Margin level ${marginLevelPct}% — margin call territory. Monitor closely.` }]

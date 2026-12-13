@@ -135,7 +135,7 @@ export default function Fx() {
         title="Open positions"
         subtitle="Live simulated prices, margin and floating P/L"
         right={
-          <Button variant="ghost" onClick={() => act(() => { engine.market.advance(1); engine.evaluateFxStops(customerId) })}>
+          <Button variant="ghost" onClick={() => act(() => { engine.advanceMarket(1); engine.evaluateFxStops(customerId); engine.enforceFxStopOut(customerId) })}>
             Advance market (1 day) & check stops
           </Button>
         }

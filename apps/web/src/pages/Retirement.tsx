@@ -19,6 +19,7 @@ export default function Retirement() {
 
   const accounts = engine.retirementAccounts(customerId)
   const contributions = engine.retirementContributions(customerId)
+  const rollovers = engine.indirectRolloverOps(customerId)
   const totalRetirement = accounts.reduce((s, a) => s + engine.retirementValue(a.id, customerId).totalMinor, 0)
   const totalContributed = contributions.reduce((s, c) => s + c.amountMinor, 0)
 
@@ -62,11 +63,52 @@ export default function Retirement() {
           </Button>
         </div>
         <p className="muted small">
-          One account per type. Rollovers follow the applicable IRS requirements in the real operating model —
-          an ordinary brokerage account is never presented as an IRA.
+          One account per type. Annual contributions are capped at the IRS limit ($7,000 simulated)
+          across all your IRAs; rollovers are exempt. Direct rollovers move funds immediately;
+          indirect rollovers must be redeposited within 60 simulated days and are limited to one per
+          12 months, per IRS rules.
         </p>
       </Card>
       <ErrorText>{error}</ErrorText>
+
+      {rollovers.length > 0 && (
+        <Card title="Indirect rollovers" subtitle="60-day redeposit window — missed windows become taxable distributions">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th className="right">Amount</th>
+                <th>Requested (day)</th>
+                <th>Deadline (day)</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rollovers.map((r) => (
+                <tr key={r.id}>
+                  <td>{TYPE_LABELS[accounts.find((a) => a.id === r.accountId)?.type ?? ''] ?? r.accountId}</td>
+                  <td className="right">{fmt(r.amountMinor)}</td>
+                  <td className="muted">{r.requestedStep}</td>
+                  <td className="muted">{r.deadlineStep}</td>
+                  <td>
+                    <span className={`chip ${r.status === 'completed' ? 'chip-paid' : r.status === 'expired' ? 'chip-fee' : 'chip-cash'}`}>
+                      {r.status}
+                    </span>
+                  </td>
+                  <td className="right">
+                    {r.status === 'pending' && (
+                      <Button variant="ghost" onClick={() => act(() => engine.confirmIndirectRollover(r.id))}>
+                        Redeposit now
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
 
       {accounts.length === 0 && (
         <Card title="No retirement accounts yet">
@@ -96,7 +138,10 @@ export default function Retirement() {
                 Contribute
               </Button>
               <Button variant="ghost" onClick={() => act(() => engine.contributeRetirement(customerId, acct.id, toMinor(amount), 'rollover'))}>
-                Record rollover
+                Record direct rollover
+              </Button>
+              <Button variant="ghost" onClick={() => act(() => engine.requestIndirectRollover(customerId, acct.id, toMinor(amount)))}>
+                Request indirect rollover (60-day)
               </Button>
               <Field label="Invest model">
                 <select value={model} onChange={(e) => setModel(e.target.value as PackageCode)}>

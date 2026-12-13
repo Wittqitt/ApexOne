@@ -47,7 +47,9 @@ export default function Cash({ go }: { go: (r: string) => void }) {
   return (
     <div className="page">
       <div className="stat-grid">
-        <Stat label="Available cash" value={fmt(b.availableMinor)} sub="withdrawable now" />
+        <Stat label="Available cash" value={fmt(b.availableMinor)} sub="tradeable now" />
+        <Stat label="Withdrawable now" value={fmt(b.withdrawableMinor)} sub="net of collection holds" />
+        <Stat label="Under collection hold" value={fmt(b.availableMinor - b.withdrawableMinor)} sub="recent ACH pull / check deposits" />
         <Stat label="Pending deposits" value={fmt(b.pendingInMinor)} sub="awaiting settlement" />
         <Stat label="Reserved" value={fmt(b.reservedMinor)} sub="committed to withdrawals" />
       </div>
@@ -64,8 +66,10 @@ export default function Cash({ go }: { go: (r: string) => void }) {
           </Field>
           <Field label="Funding method">
             <select value={depMethod} onChange={(e) => setDepMethod(e.target.value)}>
-              <option value="ach">ACH transfer (1–3 days in production)</option>
-              <option value="wire">Wire transfer (same day in production)</option>
+              <option value="ach-push">ACH push from bank — no hold</option>
+              <option value="ach-pull">ACH pull — 3-day collection hold</option>
+              <option value="wire">Wire — no hold</option>
+              <option value="check">Check — 4-day collection hold</option>
             </select>
           </Field>
           <ErrorText>{depError}</ErrorText>
@@ -74,7 +78,9 @@ export default function Cash({ go }: { go: (r: string) => void }) {
           </Button>
           <p className="muted small">
             Deposits stay pending until settlement is confirmed — they are not available cash
-            until then.
+            until then. Pull-style deposits (ACH pull, checks) are tradeable on settlement but
+            not withdrawable until the collection hold expires, like Fidelity's
+            trade-vs-withdraw availability split.
           </p>
         </Card>
 
@@ -129,8 +135,12 @@ export default function Cash({ go }: { go: (r: string) => void }) {
                   </td>
                   <td>
                     {op.kind === 'deposit'
-                      ? `via ${(op as { method: string }).method.toUpperCase()}`
-                      : `to ${(op as { destination: string }).destination}`}
+                      ? `via ${(op as { method: string }).method.toUpperCase()}${
+                          (op as { holdDays?: number }).holdDays
+                            ? ` · ${(op as { holdDays: number }).holdDays}-day hold`
+                            : ''
+                        }`
+                      : `to ${(op as { destination: string }).destination} · arrives in ~2 days`}
                   </td>
                   <td className="right">{fmt(op.amountMinor)}</td>
                   <td>

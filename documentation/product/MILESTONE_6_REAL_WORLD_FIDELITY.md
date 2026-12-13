@@ -1,6 +1,7 @@
 # Milestone 6 — Real-World Fidelity Corrections (V5.5)
 
-Status: planned → implemented in this milestone.
+Status: implemented (all seven corrections shipped with regression tests in
+`packages/financial-core/test/milestone6.test.ts`).
 
 Origin: a real-life research pass comparing every Apex One money-movement flow against
 how Fidelity, Wealthfront, Betterment, tastyfx/IG and the IRS actually operate. The

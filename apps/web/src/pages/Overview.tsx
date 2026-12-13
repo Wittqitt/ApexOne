@@ -64,7 +64,7 @@ export default function Overview({ go }: { go: (r: string) => void }) {
 
       <div className="stat-grid">
         <Stat label="Total wealth" value={fmt(ov.totalMinor)} sub="all accounts" />
-        <Stat label="Available cash" value={fmt(ov.cash.availableMinor)} sub="withdrawable now" />
+        <Stat label="Available cash" value={fmt(ov.cash.availableMinor)} sub={`${fmt(ov.cash.withdrawableMinor)} withdrawable now`} />
         <Stat
           label="Managed investments"
           value={fmt(totalInvested)}

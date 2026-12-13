@@ -266,3 +266,26 @@ export const ASSET_COLORS: Record<AssetClass, string> = {
   infrastructure: '#8A6D3B',
   cash: '#8B95A5',
 }
+
+export const DEPOSIT_HOLD_DAYS: Record<string, number> = {
+  ach: 0,
+  'ach-push': 0,
+  wire: 0,
+  direct: 0,
+  'ach-pull': 3,
+  check: 4,
+}
+
+export const FX_RISK_LIMITS = {
+  marginCallPct: 100,
+  stopOutPct: 50,
+} as const
+
+export const RETIREMENT_RULES = {
+  contributionLimitMinor: 700_000,
+  catchUpContributionLimitMinor: 800_000,
+  indirectRolloverDays: 60,
+  indirectRolloverGapDays: 365,
+} as const
+
+export const WITHDRAWAL_ARRIVAL_DAYS = 2
