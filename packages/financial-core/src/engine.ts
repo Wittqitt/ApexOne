@@ -1,4 +1,4 @@
-import { FUNDS, MEMBERSHIP_PLANS, PACKAGES, SECURITIES, fundById, packageById, securityById, type PackageDefinition } from '@apex/config'
+import { CURRENCY_PAIRS, FUNDS, JURISDICTIONS, MEMBERSHIP_PLANS, PACKAGES, SECURITIES, fundById, packageById, pairById, securityById, type CurrencyPairDef, type PackageDefinition } from '@apex/config'
 import type {
   ContributionFrequency,
   DepositStatus,
@@ -152,6 +152,58 @@ export interface RetirementValuation {
   totalMinor: Minor
 }
 
+export interface FxPosition {
+  id: string
+  customerId: string
+  pairId: string
+  side: 'long' | 'short'
+  unitsMicro: number
+  entryPriceMilli: number
+  marginMinor: Minor
+  stopLossMilli: number | null
+  takeProfitMilli: number | null
+  openedAtStep: number
+  createdAt: number
+}
+
+export interface FxPositionView extends FxPosition {
+  pairName: string
+  currentPriceMilli: number
+  unrealizedMinor: Minor
+}
+
+export interface FxTradeRecord {
+  id: string
+  kind: 'fx-open' | 'fx-close'
+  customerId: string
+  pairId: string
+  side: 'long' | 'short'
+  notionalMinor: Minor
+  unitsMicro: number
+  priceMilli: number
+  realizedMinor: Minor
+  createdAt: number
+}
+
+export interface FxValuation {
+  cashMinor: Minor
+  marginUsedMinor: Minor
+  unrealizedMinor: Minor
+  equityMinor: Minor
+  freeMarginMinor: Minor
+  marginLevelPct: number | null
+}
+
+export interface FxRiskAlert {
+  level: 'warn' | 'critical'
+  message: string
+}
+
+export interface FxStopOptions {
+  stopLossPrice?: number | null
+  takeProfitPrice?: number | null
+}
+
 export interface DistributionRecord {
   id: string
   kind: 'distribution'
@@ -250,6 +302,7 @@ export interface MonthSummary {
   contributionsMinor: Minor
   contributionsProcessed: number
   membershipBilledMinor: Minor
+  fxStopsClosed: number
 }
 
 export interface Lot {
@@ -297,6 +350,7 @@ export interface Overview {
   incomeAccruedMinor: Minor
   brokerageValueMinor: Minor
   retirementValueMinor: Minor
+  fxEquityMinor: Minor
   managed: {
     managedAccountId: string
     packageId: PackageCode
@@ -319,7 +373,7 @@ export interface ActivityRow {
   id: string
   ts: number
   description: string
-  kind: OpKind | 'reversal' | 'trade' | 'distribution' | 'fee' | 'contribution' | 'brokerage' | 'retirement' | 'other'
+  kind: OpKind | 'reversal' | 'trade' | 'distribution' | 'fee' | 'contribution' | 'brokerage' | 'retirement' | 'fx' | 'other'
   cashDeltaMinor: Minor
 }
 
@@ -378,6 +432,8 @@ export class ApexEngine {
   private retirementAccounts_ = new Map<string, RetirementAccount>()
   private retirementByKey = new Map<string, string>()
   private retirementContributions_: RetirementContribution[] = []
+  private fxPositions_: FxPosition[] = []
+  private fxTrades_: FxTradeRecord[] = []
   private seq = 1
 
   private id(prefix: string): string {
@@ -401,6 +457,9 @@ export class ApexEngine {
     retirementCash: (rId: string) => `retirement:cash:${rId}`,
     retirementPositions: (rId: string) => `retirement:positions:${rId}`,
     retirementRealized: (rId: string) => `retirement:realized:${rId}`,
+    fxCash: (cid: string) => `fx:cash:${cid}`,
+    fxMargin: (cid: string) => `fx:margin:${cid}`,
+    fxRealized: (cid: string) => `fx:realized:${cid}`,
   }
 
   registerCustomer(name: string, email: string): Customer {
@@ -925,6 +984,7 @@ export class ApexEngine {
       (s, a) => s + this.retirementValue(a.id, customerId).totalMinor,
       0,
     )
+    const fxEquityMinor = this.fxValuation(customerId).equityMinor
     const totalMinor =
       cash.availableMinor +
       cash.pendingInMinor +
@@ -932,8 +992,18 @@ export class ApexEngine {
       managed.reduce((s, m) => s + m.valueMinor, 0) +
       funds.reduce((s, f) => s + f.valueMinor, 0) +
       brokerageValueMinor +
-      retirementValueMinor
-    return { cash, incomeAccruedMinor, brokerageValueMinor, retirementValueMinor, managed, funds, totalMinor }
+      retirementValueMinor +
+      fxEquityMinor
+    return {
+      cash,
+      incomeAccruedMinor,
+      brokerageValueMinor,
+      retirementValueMinor,
+      fxEquityMinor,
+      managed,
+      funds,
+      totalMinor,
+    }
   }
 
   customerOps(customerId: string): Op[] {
@@ -965,6 +1035,9 @@ export class ApexEngine {
       accounts.add(this.acc.retirementPositions(ret.id))
       accounts.add(this.acc.retirementRealized(ret.id))
     }
+    accounts.add(this.acc.fxCash(customerId))
+    accounts.add(this.acc.fxMargin(customerId))
+    accounts.add(this.acc.fxRealized(customerId))
     return this.ledger
       .allEntries()
       .filter((e) => e.lines.some((l) => accounts.has(l.accountId)))
@@ -1089,6 +1162,8 @@ export class ApexEngine {
       membershipBilledMinor = membershipDef.priceMinor
     }
 
+    const fxStopsClosed = this.evaluateFxStops(customerId).length
+
     return {
       step,
       days,
@@ -1098,6 +1173,7 @@ export class ApexEngine {
       contributionsMinor,
       contributionsProcessed,
       membershipBilledMinor,
+      fxStopsClosed,
     }
   }
 
@@ -1754,6 +1830,246 @@ export class ApexEngine {
       .filter((c) => c.customerId === customerId)
       .sort((a, b) => b.createdAt - a.createdAt)
   }
+
+  fxPairs(): CurrencyPairDef[] {
+    return CURRENCY_PAIRS
+  }
+
+  fxPriceMilli(pairId: string): number {
+    return this.market.fxPriceMilli(pairId)
+  }
+
+  private fxLeverage(customerId: string, pair: CurrencyPairDef): number {
+    const customer = this.customer(customerId)
+    const jurisdiction = JURISDICTIONS.find((j) => j.code === customer.jurisdiction) ?? JURISDICTIONS[0]
+    return pair.major ? jurisdiction.fxMaxLeverageMajor : jurisdiction.fxMaxLeverageMinor
+  }
+
+  private fxPlMinor(position: FxPosition, currentMilli: number): Minor {
+    const diff =
+      position.side === 'long'
+        ? currentMilli - position.entryPriceMilli
+        : position.entryPriceMilli - currentMilli
+    return Math.round((diff * position.unitsMicro) / 1e9)
+  }
+
+  fxBalance(customerId: string): Minor {
+    this.assertCustomer(customerId)
+    return this.ledger.balance(this.acc.fxCash(customerId))
+  }
+
+  fundFx(customerId: string, amountMinor: Minor, opts: IdempotencyOptions = {}): void {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'FX funding amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'FX funding must be positive')
+    const cashId = this.cashAccountId(customerId)
+    const available = this.ledger.balance(this.acc.cashAvailable(cashId))
+    if (amountMinor > available) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `available cash ${available} is less than ${amountMinor}`)
+    }
+    this.ledger.post({
+      description: 'FX funding from Apex Cash',
+      lines: [
+        { accountId: this.acc.fxCash(customerId), amountMinor },
+        { accountId: this.acc.cashAvailable(cashId), amountMinor: -amountMinor },
+      ],
+      idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:xfund` : undefined,
+    })
+  }
+
+  withdrawFx(customerId: string, amountMinor: Minor, opts: IdempotencyOptions = {}): void {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'FX withdrawal amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'FX withdrawal must be positive')
+    const cashId = this.cashAccountId(customerId)
+    const fxCash = this.ledger.balance(this.acc.fxCash(customerId))
+    if (amountMinor > fxCash) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `FX cash ${fxCash} is less than ${amountMinor}`)
+    }
+    this.ledger.post({
+      description: 'FX withdrawal to Apex Cash',
+      lines: [
+        { accountId: this.acc.cashAvailable(cashId), amountMinor },
+        { accountId: this.acc.fxCash(customerId), amountMinor: -amountMinor },
+      ],
+      idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:xwd` : undefined,
+    })
+  }
+
+  openFxPosition(
+    customerId: string,
+    pairId: string,
+    side: 'long' | 'short',
+    notionalMinor: Minor,
+    opts: IdempotencyOptions & FxStopOptions = {},
+  ): FxPosition {
+    this.assertCustomer(customerId)
+    const pair = CURRENCY_PAIRS.find((p) => p.id === pairId)
+    if (!pair) throw new ApexError('NOT_FOUND', `unknown currency pair ${pairId}`)
+    if (side !== 'long' && side !== 'short') throw new ApexError('INVALID_AMOUNT', 'side must be long or short')
+    assertInt(notionalMinor, 'FX notional')
+    if (notionalMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'FX notional must be positive')
+    const leverage = this.fxLeverage(customerId, pair)
+    const marginMinor = Math.max(1, Math.round(notionalMinor / leverage))
+    const fxCash = this.ledger.balance(this.acc.fxCash(customerId))
+    if (marginMinor > fxCash) {
+      throw new ApexError(
+        'INSUFFICIENT_FUNDS',
+        `FX cash ${fxCash} is less than required margin ${marginMinor} (${leverage}:1 leverage)`,
+      )
+    }
+    const entryPriceMilli = this.market.fxPriceMilli(pairId)
+    const unitsMicro = Math.round((notionalMinor * 1e7) / entryPriceMilli)
+    this.ledger.post({
+      description: `FX open ${side} ${pair.name}`,
+      lines: [
+        { accountId: this.acc.fxMargin(customerId), amountMinor: marginMinor },
+        { accountId: this.acc.fxCash(customerId), amountMinor: -marginMinor },
+      ],
+      idempotencyKey: opts.idempotencyKey ? `${opts.idempotencyKey}:xopen` : undefined,
+    })
+    const position: FxPosition = {
+      id: this.id('fxp'),
+      customerId,
+      pairId,
+      side,
+      unitsMicro,
+      entryPriceMilli,
+      marginMinor,
+      stopLossMilli: opts.stopLossPrice != null ? Math.round(opts.stopLossPrice * 1000) : null,
+      takeProfitMilli: opts.takeProfitPrice != null ? Math.round(opts.takeProfitPrice * 1000) : null,
+      openedAtStep: this.market.currentStep(),
+      createdAt: Date.now(),
+    }
+    this.fxPositions_.push(position)
+    this.fxTrades_.push({
+      id: this.id('fxt'),
+      kind: 'fx-open',
+      customerId,
+      pairId,
+      side,
+      notionalMinor,
+      unitsMicro,
+      priceMilli: entryPriceMilli,
+      realizedMinor: 0,
+      createdAt: Date.now(),
+    })
+    return position
+  }
+
+  closeFxPosition(customerId: string, positionId: string): FxTradeRecord {
+    const position = this.fxPositions_.find((p) => p.id === positionId && p.customerId === customerId)
+    if (!position) throw new ApexError('NOT_FOUND', `FX position ${positionId} not found`)
+    return this.settleFxPosition(position, this.market.fxPriceMilli(position.pairId))
+  }
+
+  private settleFxPosition(position: FxPosition, priceMilli: number): FxTradeRecord {
+    const pl = this.fxPlMinor(position, priceMilli)
+    const pair = pairById(position.pairId)
+    this.ledger.post({
+      description: `FX close ${position.side} ${pair.name}`,
+      lines: [
+        { accountId: this.acc.fxCash(position.customerId), amountMinor: position.marginMinor + pl },
+        { accountId: this.acc.fxMargin(position.customerId), amountMinor: -position.marginMinor },
+        { accountId: this.acc.fxRealized(position.customerId), amountMinor: -pl },
+      ],
+    })
+    this.fxPositions_ = this.fxPositions_.filter((p) => p.id !== position.id)
+    const record: FxTradeRecord = {
+      id: this.id('fxt'),
+      kind: 'fx-close',
+      customerId: position.customerId,
+      pairId: position.pairId,
+      side: position.side,
+      notionalMinor: Math.round((position.unitsMicro * priceMilli) / 1e7),
+      unitsMicro: position.unitsMicro,
+      priceMilli,
+      realizedMinor: pl,
+      createdAt: Date.now(),
+    }
+    this.fxTrades_.push(record)
+    return record
+  }
+
+  setFxStops(customerId: string, positionId: string, stops: FxStopOptions): FxPosition {
+    const position = this.fxPositions_.find((p) => p.id === positionId && p.customerId === customerId)
+    if (!position) throw new ApexError('NOT_FOUND', `FX position ${positionId} not found`)
+    if (stops.stopLossPrice !== undefined) {
+      position.stopLossMilli = stops.stopLossPrice == null ? null : Math.round(stops.stopLossPrice * 1000)
+    }
+    if (stops.takeProfitPrice !== undefined) {
+      position.takeProfitMilli = stops.takeProfitPrice == null ? null : Math.round(stops.takeProfitPrice * 1000)
+    }
+    return position
+  }
+
+  fxPositions(customerId: string): FxPositionView[] {
+    this.assertCustomer(customerId)
+    return this.fxPositions_
+      .filter((p) => p.customerId === customerId)
+      .map((p) => {
+        const currentPriceMilli = this.market.fxPriceMilli(p.pairId)
+        return {
+          ...p,
+          pairName: pairById(p.pairId).name,
+          currentPriceMilli,
+          unrealizedMinor: this.fxPlMinor(p, currentPriceMilli),
+        }
+      })
+  }
+
+  fxValuation(customerId: string): FxValuation {
+    this.assertCustomer(customerId)
+    const cashMinor = this.ledger.balance(this.acc.fxCash(customerId))
+    const marginUsedMinor = this.ledger.balance(this.acc.fxMargin(customerId))
+    const unrealizedMinor = this.fxPositions(customerId).reduce((s, p) => s + p.unrealizedMinor, 0)
+    const equityMinor = cashMinor + marginUsedMinor + unrealizedMinor
+    return {
+      cashMinor,
+      marginUsedMinor,
+      unrealizedMinor,
+      equityMinor,
+      freeMarginMinor: cashMinor + unrealizedMinor,
+      marginLevelPct: marginUsedMinor > 0 ? Math.round((equityMinor / marginUsedMinor) * 100) : null,
+    }
+  }
+
+  fxRiskAlerts(customerId: string): FxRiskAlert[] {
+    const { marginLevelPct } = this.fxValuation(customerId)
+    if (marginLevelPct == null) return []
+    if (marginLevelPct < 50) {
+      return [{ level: 'critical', message: `Margin level ${marginLevelPct}% — stop-out territory. Reduce exposure or add funds.` }]
+    }
+    if (marginLevelPct < 150) {
+      return [{ level: 'warn', message: `Margin level ${marginLevelPct}% — margin call territory. Monitor closely.` }]
+    }
+    return []
+  }
+
+  evaluateFxStops(customerId: string): FxTradeRecord[] {
+    this.assertCustomer(customerId)
+    const closed: FxTradeRecord[] = []
+    for (const position of [...this.fxPositions_.filter((p) => p.customerId === customerId)]) {
+      const currentMilli = this.market.fxPriceMilli(position.pairId)
+      const hitStopLoss =
+        position.stopLossMilli != null &&
+        (position.side === 'long' ? currentMilli <= position.stopLossMilli : currentMilli >= position.stopLossMilli)
+      const hitTakeProfit =
+        position.takeProfitMilli != null &&
+        (position.side === 'long' ? currentMilli >= position.takeProfitMilli : currentMilli <= position.takeProfitMilli)
+      if (hitStopLoss || hitTakeProfit) {
+        closed.push(this.settleFxPosition(position, currentMilli))
+      }
+    }
+    return closed
+  }
+
+  fxTrades(customerId: string): FxTradeRecord[] {
+    this.assertCustomer(customerId)
+    return this.fxTrades_
+      .filter((t) => t.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
 }
 
 const FREQUENCY_DAYS: Record<ContributionFrequency, number> = {
@@ -1793,6 +2109,7 @@ function classifyActivity(description: string): ActivityRow['kind'] {
   if (description.startsWith('Purchased')) return 'trade'
   if (description.startsWith('Brokerage')) return 'brokerage'
   if (description.startsWith('Retirement')) return 'retirement'
+  if (description.startsWith('FX')) return 'fx'
   if (description.startsWith('Reversal')) return 'reversal'
   return 'other'
 }
@@ -1823,5 +2140,11 @@ export function createDemoEngine(seed = 7): { engine: ApexEngine; customerId: st
   const roth = engine.openRetirementAccount(customer.id, 'roth')
   engine.contributeRetirement(customer.id, roth.id, 50_000, 'contribution', { idempotencyKey: 'seed-rcon' })
   engine.investRetirement(customer.id, roth.id, null, 'balanced', { idempotencyKey: 'seed-rinv' })
+  engine.fundFx(customer.id, 50_000, { idempotencyKey: 'seed-xfund' })
+  engine.openFxPosition(customer.id, 'eurusd', 'long', 100_000, {
+    idempotencyKey: 'seed-xfx',
+    stopLossPrice: 1.02,
+    takeProfitPrice: 1.15,
+  })
   return { engine, customerId: customer.id }
 }

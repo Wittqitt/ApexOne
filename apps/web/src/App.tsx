@@ -10,9 +10,9 @@ import Wealth from './pages/Wealth.js'
 import Reports from './pages/Reports.js'
 import Brokerage from './pages/Brokerage.js'
 import Retirement from './pages/Retirement.js'
+import Fx from './pages/Fx.js'
 import Activity from './pages/Activity.js'
 import Settings from './pages/Settings.js'
-import Stub from './pages/Stub.js'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: '◧' },
@@ -74,18 +74,7 @@ function Shell() {
         {route === 'funds' && <Funds />}
         {route === 'activity' && <Activity />}
         {route === 'settings' && <Settings />}
-        {route === 'forex' && (
-          <Stub
-            title="Apex FX"
-            version="Milestone 4 (V5)"
-            items={[
-              'Own FX account structure: equity, margin, positions — separate from Apex Managed',
-              'Currency pairs with live or simulated prices, charts and tickets',
-              'Stop-loss and take-profit instructions, risk alerts',
-              'Jurisdiction-configurable leverage; registered FX provider required',
-            ]}
-          />
-        )}
+        {route === 'forex' && <Fx />}
         {route === 'wealth' && <Wealth />}
         {route === 'distributions' && <Distributions />}
         {route === 'reports' && <Reports />}

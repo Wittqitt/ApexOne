@@ -1,5 +1,30 @@
 import type { AssetClass, PackageCode, RiskLevel } from '@apex/types'
 
+export interface CurrencyPairDef {
+  id: string
+  name: string
+  base: string
+  quote: string
+  price: number
+  vol: number
+  drift: number
+  major: boolean
+  pipDecimalPlaces: number
+}
+
+export const CURRENCY_PAIRS: CurrencyPairDef[] = [
+  { id: 'eurusd', name: 'EUR/USD', base: 'EUR', quote: 'USD', price: 1.085, vol: 0.0035, drift: 0.0002, major: true, pipDecimalPlaces: 4 },
+  { id: 'gbpusd', name: 'GBP/USD', base: 'GBP', quote: 'USD', price: 1.27, vol: 0.004, drift: 0.0002, major: true, pipDecimalPlaces: 4 },
+  { id: 'audusd', name: 'AUD/USD', base: 'AUD', quote: 'USD', price: 0.655, vol: 0.005, drift: 0.0001, major: true, pipDecimalPlaces: 4 },
+  { id: 'nzdusd', name: 'NZD/USD', base: 'NZD', quote: 'USD', price: 0.602, vol: 0.0055, drift: 0.0001, major: false, pipDecimalPlaces: 4 },
+]
+
+export function pairById(id: string): CurrencyPairDef {
+  const p = CURRENCY_PAIRS.find((p) => p.id === id)
+  if (!p) throw new Error(`unknown currency pair: ${id}`)
+  return p
+}
+
 export interface SecurityDef {
   id: string
   name: string

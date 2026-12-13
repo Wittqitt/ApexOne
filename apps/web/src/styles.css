@@ -157,6 +157,11 @@ hr.rule { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .chip-paid { background: #e2f3e8; color: var(--pos); }
 .chip-brokerage { background: #e2f3e8; color: #157f3d; }
 .chip-retirement { background: #e8edf7; color: #4a5568; }
+.chip-fx { background: #f3ecdc; color: #8a6d3b; }
+
+.risk-banner { border-radius: var(--radius); padding: 12px 16px; font-size: 13px; margin-bottom: 4px; }
+.risk-banner.warn { background: #fdf3e0; color: #8a6d3b; border: 1px solid #ecd9b0; }
+.risk-banner.critical { background: #fbe9e7; color: var(--neg); border: 1px solid #f2c4bf; }
 
 .pillar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
 

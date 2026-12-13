@@ -41,6 +41,9 @@ export default function Overview({ go }: { go: (r: string) => void }) {
     ...(ov.retirementValueMinor > 0
       ? [{ name: 'Retirement', value: ov.retirementValueMinor, color: '#4A5568' }]
       : []),
+    ...(ov.fxEquityMinor > 0
+      ? [{ name: 'FX equity', value: ov.fxEquityMinor, color: '#7C5CBF' }]
+      : []),
   ]
 
   const histories = ov.managed.map((m) => engine.performance(m.managedAccountId, customerId))
@@ -165,6 +168,12 @@ export default function Overview({ go }: { go: (r: string) => void }) {
           <span className="pillar-name">Retirement</span>
           <span className="pillar-desc">Traditional, Roth and SEP IRAs</span>
           <span className="pillar-value">{fmt(ov.retirementValueMinor)}</span>
+        </button>
+        <button className="pillar-tile" onClick={() => go('forex')}>
+          <span className="pillar-icon">💹</span>
+          <span className="pillar-name">Apex FX</span>
+          <span className="pillar-desc">Leveraged currency trading</span>
+          <span className="pillar-value">{fmt(ov.fxEquityMinor)}</span>
         </button>
       </div>
 
