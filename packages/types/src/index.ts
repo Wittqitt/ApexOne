@@ -22,3 +22,9 @@ export type DepositStatus = 'pending' | 'completed' | 'failed'
 export type WithdrawalStatus = 'processing' | 'completed' | 'failed'
 
 export type OpKind = 'deposit' | 'withdrawal' | 'allocation' | 'redemption' | 'fund-subscription' | 'fund-redemption'
+
+export type DistributionMethod = 'cash' | 'reinvest'
+
+export type MembershipPlanId = 'essential' | 'plus' | 'private'
+
+export type ContributionFrequency = 'weekly' | 'monthly' | 'quarterly'

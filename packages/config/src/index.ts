@@ -9,20 +9,21 @@ export interface SecurityDef {
   drift: number
   liquid: boolean
   valuationFrequency: 'daily' | 'quarterly'
+  yieldBps: number
 }
 
 export const SECURITIES: SecurityDef[] = [
-  { id: 'gov10y', name: 'US Treasury 10Y Bond', assetClass: 'govt_bonds', price: 100.25, vol: 0.004, drift: 0.0004, liquid: true, valuationFrequency: 'daily' },
-  { id: 'igcorp', name: 'IG Corporate Bond ETF', assetClass: 'corp_bonds', price: 105.4, vol: 0.006, drift: 0.0005, liquid: true, valuationFrequency: 'daily' },
-  { id: 'useq', name: 'US Total Market ETF', assetClass: 'us_equity', price: 252.1, vol: 0.012, drift: 0.006, liquid: true, valuationFrequency: 'daily' },
-  { id: 'intl', name: 'International Developed ETF', assetClass: 'intl_equity', price: 71.85, vol: 0.013, drift: 0.005, liquid: true, valuationFrequency: 'daily' },
-  { id: 'divg', name: 'Dividend Leaders ETF', assetClass: 'dividend_equity', price: 48.6, vol: 0.01, drift: 0.004, liquid: true, valuationFrequency: 'daily' },
-  { id: 'reit', name: 'Diversified REIT ETF', assetClass: 'real_estate', price: 89.3, vol: 0.014, drift: 0.004, liquid: true, valuationFrequency: 'daily' },
-  { id: 'privcr', name: 'Private Credit Sleeve', assetClass: 'private_credit', price: 100.0, vol: 0.005, drift: 0.005, liquid: false, valuationFrequency: 'quarterly' },
-  { id: 'priveq', name: 'Private Equity Sleeve', assetClass: 'private_equity', price: 100.0, vol: 0.018, drift: 0.008, liquid: false, valuationFrequency: 'quarterly' },
-  { id: 'vcsleeve', name: 'Venture Capital Sleeve', assetClass: 'venture_capital', price: 100.0, vol: 0.025, drift: 0.01, liquid: false, valuationFrequency: 'quarterly' },
-  { id: 'infra', name: 'Infrastructure Sleeve', assetClass: 'infrastructure', price: 100.0, vol: 0.01, drift: 0.005, liquid: false, valuationFrequency: 'quarterly' },
-  { id: 'casheq', name: 'Cash & Equivalents', assetClass: 'cash', price: 100.0, vol: 0, drift: 0, liquid: true, valuationFrequency: 'daily' },
+  { id: 'gov10y', name: 'US Treasury 10Y Bond', assetClass: 'govt_bonds', price: 100.25, vol: 0.004, drift: 0.0004, liquid: true, valuationFrequency: 'daily', yieldBps: 450 },
+  { id: 'igcorp', name: 'IG Corporate Bond ETF', assetClass: 'corp_bonds', price: 105.4, vol: 0.006, drift: 0.0005, liquid: true, valuationFrequency: 'daily', yieldBps: 500 },
+  { id: 'useq', name: 'US Total Market ETF', assetClass: 'us_equity', price: 252.1, vol: 0.012, drift: 0.006, liquid: true, valuationFrequency: 'daily', yieldBps: 150 },
+  { id: 'intl', name: 'International Developed ETF', assetClass: 'intl_equity', price: 71.85, vol: 0.013, drift: 0.005, liquid: true, valuationFrequency: 'daily', yieldBps: 200 },
+  { id: 'divg', name: 'Dividend Leaders ETF', assetClass: 'dividend_equity', price: 48.6, vol: 0.01, drift: 0.004, liquid: true, valuationFrequency: 'daily', yieldBps: 320 },
+  { id: 'reit', name: 'Diversified REIT ETF', assetClass: 'real_estate', price: 89.3, vol: 0.014, drift: 0.004, liquid: true, valuationFrequency: 'daily', yieldBps: 450 },
+  { id: 'privcr', name: 'Private Credit Sleeve', assetClass: 'private_credit', price: 100.0, vol: 0.005, drift: 0.005, liquid: false, valuationFrequency: 'quarterly', yieldBps: 850 },
+  { id: 'priveq', name: 'Private Equity Sleeve', assetClass: 'private_equity', price: 100.0, vol: 0.018, drift: 0.008, liquid: false, valuationFrequency: 'quarterly', yieldBps: 0 },
+  { id: 'vcsleeve', name: 'Venture Capital Sleeve', assetClass: 'venture_capital', price: 100.0, vol: 0.025, drift: 0.01, liquid: false, valuationFrequency: 'quarterly', yieldBps: 0 },
+  { id: 'infra', name: 'Infrastructure Sleeve', assetClass: 'infrastructure', price: 100.0, vol: 0.01, drift: 0.005, liquid: false, valuationFrequency: 'quarterly', yieldBps: 380 },
+  { id: 'casheq', name: 'Cash & Equivalents', assetClass: 'cash', price: 100.0, vol: 0, drift: 0, liquid: true, valuationFrequency: 'daily', yieldBps: 450 },
 ]
 
 export function securityById(id: string): SecurityDef {
@@ -187,6 +188,34 @@ export function fundById(id: string): FundDefinition {
 }
 
 export const DISTRIBUTION_SCHEDULE = 'quarterly'
+
+export interface MembershipPlanDef {
+  id: 'essential' | 'plus' | 'private'
+  name: string
+  priceMinor: number
+  features: string[]
+}
+
+export const MEMBERSHIP_PLANS: MembershipPlanDef[] = [
+  {
+    id: 'essential',
+    name: 'Apex Essential',
+    priceMinor: 0,
+    features: ['Core account access', 'Standard reporting', 'Full withdrawal rights'],
+  },
+  {
+    id: 'plus',
+    name: 'Apex Plus',
+    priceMinor: 999,
+    features: ['Advanced analytics', 'Additional insights', 'Enhanced tools'],
+  },
+  {
+    id: 'private',
+    name: 'Apex Private',
+    priceMinor: 2999,
+    features: ['Premium reporting', 'Advanced wealth tools', 'Eligible priority services'],
+  },
+]
 
 export interface JurisdictionDef {
   code: string

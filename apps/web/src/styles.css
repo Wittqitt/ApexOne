@@ -150,6 +150,36 @@ hr.rule { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .chip-other { background: #eef1f5; color: var(--muted); }
 .chip-cash { background: #e8edf7; color: var(--navy-2); }
 .chip-private { background: #f5efdc; color: var(--gold-dark); font-size: 9px; margin-left: 6px; }
+.chip-distribution { background: #e2f3e8; color: var(--pos); }
+.chip-fee { background: #fbe9e7; color: var(--neg); }
+.chip-contribution { background: #e8edf7; color: var(--navy-2); }
+.chip-reinvest { background: #f5efdc; color: var(--gold-dark); }
+.chip-paid { background: #e2f3e8; color: var(--pos); }
+
+.btn-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.block { display: block; }
+
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.goal-form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 14px; }
+.goal-form .field { min-width: 160px; }
+
+.progress { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.progress-bar { height: 100%; background: var(--navy-2); border-radius: 4px; }
+.progress-bar.done { background: var(--pos); }
+
+.insight-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.insight { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.insight span { color: var(--muted); }
+.insight-pos { border-left: 3px solid var(--pos); }
+.insight-warn { border-left: 3px solid var(--neg); }
+.insight-info { border-left: 3px solid var(--navy-2); }
+
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.plan-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.plan-card.current { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.plan-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.plan-price { color: var(--gold-dark); font-weight: 700; font-size: 13px; }
+.plan-card .btn { margin-top: auto; }
 
 .status { font-size: 12px; font-weight: 600; color: var(--muted); }
 .status-ok { color: var(--pos); }

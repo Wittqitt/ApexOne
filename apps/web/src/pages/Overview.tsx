@@ -59,7 +59,7 @@ export default function Overview({ go }: { go: (r: string) => void }) {
         <Stat
           label="Managed investments"
           value={fmt(totalInvested)}
-          sub={`${ov.managed.length} portfolio${ov.managed.length === 1 ? '' : 's'}`}
+          sub={`${ov.managed.length} portfolio${ov.managed.length === 1 ? '' : 's'} · ${fmt(ov.incomeAccruedMinor)} income accrued`}
         />
         <Stat
           label="Pending & reserved"

@@ -5,6 +5,9 @@ import Overview from './pages/Overview.js'
 import Cash from './pages/Cash.js'
 import Portfolios from './pages/Portfolios.js'
 import Funds from './pages/Funds.js'
+import Distributions from './pages/Distributions.js'
+import Wealth from './pages/Wealth.js'
+import Reports from './pages/Reports.js'
 import Activity from './pages/Activity.js'
 import Settings from './pages/Settings.js'
 import Stub from './pages/Stub.js'
@@ -69,31 +72,6 @@ function Shell() {
         {route === 'funds' && <Funds />}
         {route === 'activity' && <Activity />}
         {route === 'settings' && <Settings />}
-        {route === 'wealth' && (
-          <Stub
-            title="Apex Wealth"
-            version="Milestone 2–3 (V3)"
-            items={[
-              'Financial profile: income, expenses, risk tolerance, horizon',
-              'Wealth goals with progress tracking and projections',
-              'Recurring contribution plans with pause / resume / cancel',
-              'Portfolio analysis and cash-flow insights',
-              'AI-powered financial intelligence (explain, never auto-execute)',
-            ]}
-          />
-        )}
-        {route === 'distributions' && (
-          <Stub
-            title="Distributions"
-            version="Milestone 2 (V2)"
-            items={[
-              'Quarterly distribution engine: income → declaration → entitlement → payment',
-              'Cash payout or reinvestment preference per portfolio',
-              'Distribution history with gross, deductions and net amounts',
-              'Distinct records for income, return of capital and tax withholding',
-            ]}
-          />
-        )}
         {route === 'brokerage' && (
           <Stub
             title="Apex Brokerage"
@@ -118,6 +96,9 @@ function Shell() {
             ]}
           />
         )}
+        {route === 'wealth' && <Wealth />}
+        {route === 'distributions' && <Distributions />}
+        {route === 'reports' && <Reports />}
         {route === 'retirement' && (
           <Stub
             title="Retirement"
@@ -126,17 +107,6 @@ function Shell() {
               'Traditional, Roth and SEP IRAs with proper trustee / custodian structures',
               'Rollover workflows: direct and indirect, per IRS requirements',
               'Retirement contributions and positions reporting',
-            ]}
-          />
-        )}
-        {route === 'reports' && (
-          <Stub
-            title="Reports"
-            version="Milestone 2+"
-            items={[
-              'Quarterly statements per account',
-              'Performance and fee reporting',
-              'Tax documents (1099-DIV etc.) — V7 with real fund structures',
             ]}
           />
         )}

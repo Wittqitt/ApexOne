@@ -1,5 +1,14 @@
-import { FUNDS, PACKAGES, fundById, packageById, securityById, type PackageDefinition } from '@apex/config'
-import type { DepositStatus, Minor, OpKind, PackageCode, WithdrawalStatus } from '@apex/types'
+import { FUNDS, MEMBERSHIP_PLANS, PACKAGES, fundById, packageById, securityById, type PackageDefinition } from '@apex/config'
+import type {
+  ContributionFrequency,
+  DepositStatus,
+  DistributionMethod,
+  MembershipPlanId,
+  Minor,
+  OpKind,
+  PackageCode,
+  WithdrawalStatus,
+} from '@apex/types'
 import { Ledger, LedgerError } from './ledger.js'
 import { MarketSimulator } from './market.js'
 import { assertInt, scaledValue } from './money.js'
@@ -83,6 +92,106 @@ export interface FundOp {
 
 export type Op = DepositOp | WithdrawalOp | AllocationOp | RedemptionOp | FundOp
 
+export interface DistributionRecord {
+  id: string
+  kind: 'distribution'
+  customerId: string
+  managedAccountId: string
+  packageId: PackageCode
+  periodDays: number
+  grossMinor: Minor
+  feeMinor: Minor
+  withheldMinor: Minor
+  netMinor: Minor
+  method: DistributionMethod
+  status: 'paid'
+  createdAt: number
+}
+
+export interface FeeRecord {
+  id: string
+  customerId: string
+  managedAccountId: string
+  packageId: PackageCode
+  valueMinor: Minor
+  feeBpsAnnual: number
+  amountMinor: Minor
+  status: 'billed' | 'skipped-insufficient-funds'
+  createdAt: number
+}
+
+export interface ContributionPlan {
+  id: string
+  customerId: string
+  amountMinor: Minor
+  frequency: ContributionFrequency
+  method: string
+  status: 'active' | 'paused' | 'cancelled'
+  nextRunStep: number
+  createdAt: number
+}
+
+export interface ContributionEvent {
+  id: string
+  kind: 'contribution'
+  planId: string
+  customerId: string
+  amountMinor: Minor
+  depositId: string
+  status: 'completed'
+  createdAt: number
+}
+
+export interface BillingEvent {
+  id: string
+  kind: 'membership-billing'
+  customerId: string
+  planId: MembershipPlanId
+  amountMinor: Minor
+  status: 'simulated'
+  createdAt: number
+}
+
+export interface WealthGoal {
+  id: string
+  customerId: string
+  name: string
+  targetMinor: Minor
+  targetMonths: number
+  createdAt: number
+}
+
+export interface GoalView extends WealthGoal {
+  currentMinor: Minor
+  progressPct: number
+  requiredMonthlyMinor: Minor
+}
+
+export interface FinancialProfile {
+  monthlyIncomeMinor: Minor
+  monthlyExpensesMinor: Minor
+  riskTolerance: string
+  horizon: string
+  distributionPreference: DistributionMethod
+}
+
+export interface Insight {
+  title: string
+  detail: string
+  tone: 'info' | 'warn' | 'pos'
+}
+
+export interface MonthSummary {
+  step: number
+  days: number
+  incomeAccruedMinor: Minor
+  feesBilledMinor: Minor
+  feesSkipped: number
+  contributionsMinor: Minor
+  contributionsProcessed: number
+  membershipBilledMinor: Minor
+}
+
 export interface Lot {
   securityId: string
   unitsMicro: number
@@ -94,6 +203,9 @@ export interface ManagedAccount {
   ownerId: string
   packageId: PackageCode
   lots: Lot[]
+  distributionPreference: DistributionMethod
+  incomeAccruedMinor: Minor
+  lastAccrualStep: number
   createdAt: number
 }
 
@@ -122,12 +234,15 @@ export interface PortfolioValuation {
 
 export interface Overview {
   cash: CashBalances
+  incomeAccruedMinor: Minor
   managed: {
     managedAccountId: string
     packageId: PackageCode
     valueMinor: Minor
     costMinor: Minor
     unrealizedMinor: Minor
+    incomeAccruedMinor: Minor
+    distributionPreference: DistributionMethod
   }[]
   funds: {
     fundId: string
@@ -142,7 +257,7 @@ export interface ActivityRow {
   id: string
   ts: number
   description: string
-  kind: OpKind | 'reversal' | 'trade' | 'other'
+  kind: OpKind | 'reversal' | 'trade' | 'distribution' | 'fee' | 'contribution' | 'other'
   cashDeltaMinor: Minor
 }
 
@@ -186,6 +301,14 @@ export class ApexEngine {
   private ops = new Map<string, Op>()
   private opByKey = new Map<string, Op>()
   private fundPositions = new Map<string, FundInvestment>()
+  private distributions: DistributionRecord[] = []
+  private fees: FeeRecord[] = []
+  private contributionPlans_ = new Map<string, ContributionPlan>()
+  private contributionEvents_: ContributionEvent[] = []
+  private billingEvents_: BillingEvent[] = []
+  private membership = new Map<string, MembershipPlanId>()
+  private profiles = new Map<string, FinancialProfile>()
+  private goals_: WealthGoal[] = []
   private seq = 1
 
   private id(prefix: string): string {
@@ -201,6 +324,8 @@ export class ApexEngine {
     managedRealized: (mId: string) => `managed:realized:${mId}`,
     fundCapital: (fundId: string) => `fund:capital:${fundId}`,
     fundRealized: (fundId: string) => `fund:realized:${fundId}`,
+    feeRevenue: () => 'platform:fee-revenue',
+    externalDistributions: () => 'external:distributions',
   }
 
   registerCustomer(name: string, email: string): Customer {
@@ -395,6 +520,9 @@ export class ApexEngine {
       ownerId: customerId,
       packageId,
       lots: [],
+      distributionPreference: 'cash',
+      incomeAccruedMinor: 0,
+      lastAccrualStep: this.market.currentStep(),
       createdAt: Date.now(),
     }
     this.managed.set(acct.id, acct)
@@ -704,8 +832,11 @@ export class ApexEngine {
         valueMinor: v.totalMinor,
         costMinor: v.costMinor,
         unrealizedMinor: v.unrealizedMinor,
+        incomeAccruedMinor: acct.incomeAccruedMinor,
+        distributionPreference: acct.distributionPreference,
       }
     })
+    const incomeAccruedMinor = managed.reduce((s, m) => s + m.incomeAccruedMinor, 0)
     const funds = [...this.fundPositions.values()]
       .filter((p) => p.customerId === customerId && p.unitsMicro > 0)
       .map((p) => ({
@@ -720,7 +851,7 @@ export class ApexEngine {
       cash.reservedMinor +
       managed.reduce((s, m) => s + m.valueMinor, 0) +
       funds.reduce((s, f) => s + f.valueMinor, 0)
-    return { cash, managed, funds, totalMinor }
+    return { cash, incomeAccruedMinor, managed, funds, totalMinor }
   }
 
   customerOps(customerId: string): Op[] {
@@ -765,9 +896,442 @@ export class ApexEngine {
     const value = this.portfolioValue(managedAccountId, requesterId).totalMinor
     return syntheticHistory(hashSeed(acct.id), value)
   }
+
+  private accrueIncomeFor(acct: ManagedAccount): Minor {
+    const days = this.market.currentStep() - acct.lastAccrualStep
+    if (days <= 0) return 0
+    let income = 0
+    for (const lot of acct.lots) {
+      const value = this.lotValue(lot)
+      if (value <= 0) continue
+      income += Math.round((value * securityById(lot.securityId).yieldBps * days) / (10_000 * 365))
+    }
+    acct.incomeAccruedMinor += income
+    acct.lastAccrualStep = this.market.currentStep()
+    return income
+  }
+
+  runMonth(customerId: string): MonthSummary {
+    this.assertCustomer(customerId)
+    const days = 30
+    this.market.advance(days)
+    const step = this.market.currentStep()
+
+    let incomeAccruedMinor = 0
+    for (const acct of this.managedAccounts(customerId)) {
+      incomeAccruedMinor += this.accrueIncomeFor(acct)
+    }
+
+    let feesBilledMinor = 0
+    let feesSkipped = 0
+    for (const acct of this.managedAccounts(customerId)) {
+      const pkg = packageById(acct.packageId)
+      if (pkg.feeBpsAnnual == null) continue
+      const value = this.portfolioValue(acct.id, customerId).totalMinor
+      const fee = Math.round((value * pkg.feeBpsAnnual) / 10_000 / 12)
+      if (fee <= 0) continue
+      const cashId = this.cashAccountId(customerId)
+      const available = this.ledger.balance(this.acc.cashAvailable(cashId))
+      const record: FeeRecord = {
+        id: this.id('fee'),
+        customerId,
+        managedAccountId: acct.id,
+        packageId: acct.packageId,
+        valueMinor: value,
+        feeBpsAnnual: pkg.feeBpsAnnual,
+        amountMinor: fee,
+        status: 'billed',
+        createdAt: Date.now(),
+      }
+      if (available >= fee) {
+        this.ledger.post({
+          description: `Management fee billed (${pkg.name})`,
+          lines: [
+            { accountId: this.acc.feeRevenue(), amountMinor: fee },
+            { accountId: this.acc.cashAvailable(cashId), amountMinor: -fee },
+          ],
+          idempotencyKey: `${acct.id}:fee:${step}`,
+        })
+        feesBilledMinor += fee
+      } else {
+        record.status = 'skipped-insufficient-funds'
+        feesSkipped += 1
+      }
+      this.fees.push(record)
+    }
+
+    let contributionsMinor = 0
+    let contributionsProcessed = 0
+    for (const plan of this.contributionPlans_.values()) {
+      if (plan.customerId !== customerId || plan.status !== 'active') continue
+      if (plan.nextRunStep > step) continue
+      const runKey = `${plan.id}:${plan.nextRunStep}`
+      const dep = this.deposit(customerId, plan.amountMinor, { method: `recurring ${plan.frequency}`, idempotencyKey: runKey })
+      if (dep.status === 'pending') this.confirmDeposit(dep.id)
+      this.contributionEvents_.push({
+        id: this.id('cne'),
+        kind: 'contribution',
+        planId: plan.id,
+        customerId,
+        amountMinor: plan.amountMinor,
+        depositId: dep.id,
+        status: 'completed',
+        createdAt: Date.now(),
+      })
+      plan.nextRunStep += FREQUENCY_DAYS[plan.frequency]
+      contributionsMinor += plan.amountMinor
+      contributionsProcessed += 1
+    }
+
+    const planId = this.membershipPlan(customerId)
+    const membershipDef = MEMBERSHIP_PLANS.find((m) => m.id === planId)
+    let membershipBilledMinor = 0
+    if (membershipDef && membershipDef.priceMinor > 0) {
+      this.billingEvents_.push({
+        id: this.id('bil'),
+        kind: 'membership-billing',
+        customerId,
+        planId,
+        amountMinor: membershipDef.priceMinor,
+        status: 'simulated',
+        createdAt: Date.now(),
+      })
+      membershipBilledMinor = membershipDef.priceMinor
+    }
+
+    return {
+      step,
+      days,
+      incomeAccruedMinor,
+      feesBilledMinor,
+      feesSkipped,
+      contributionsMinor,
+      contributionsProcessed,
+      membershipBilledMinor,
+    }
+  }
+
+  declareDistributions(customerId: string): DistributionRecord[] {
+    this.assertCustomer(customerId)
+    const cashId = this.cashAccountId(customerId)
+    const declared: DistributionRecord[] = []
+    for (const acct of this.managedAccounts(customerId)) {
+      const periodDays = this.market.currentStep() - acct.lastAccrualStep
+      this.accrueIncomeFor(acct)
+      const gross = acct.incomeAccruedMinor
+      if (gross <= 0) continue
+      const withheld = 0
+      const net = gross - withheld
+      const pkg = packageById(acct.packageId)
+      const record: DistributionRecord = {
+        id: this.id('dis'),
+        kind: 'distribution',
+        customerId,
+        managedAccountId: acct.id,
+        packageId: acct.packageId,
+        periodDays,
+        grossMinor: gross,
+        feeMinor: 0,
+        withheldMinor: withheld,
+        netMinor: net,
+        method: acct.distributionPreference,
+        status: 'paid',
+        createdAt: Date.now(),
+      }
+      if (acct.distributionPreference === 'cash') {
+        this.ledger.post({
+          description: `Distribution paid to Apex Cash (${pkg.name})`,
+          lines: [
+            { accountId: this.acc.cashAvailable(cashId), amountMinor: net },
+            { accountId: this.acc.externalDistributions(), amountMinor: -net },
+          ],
+          idempotencyKey: `${record.id}:pay`,
+        })
+      } else {
+        this.ledger.post({
+          description: `Distribution reinvested (${pkg.name})`,
+          lines: [
+            { accountId: this.acc.managedCash(acct.id), amountMinor: net },
+            { accountId: this.acc.externalDistributions(), amountMinor: -net },
+          ],
+          idempotencyKey: `${record.id}:reinv`,
+        })
+        this.executeMandate(acct, net, record.id)
+      }
+      acct.incomeAccruedMinor = 0
+      acct.lastAccrualStep = this.market.currentStep()
+      this.distributions.push(record)
+      declared.push(record)
+    }
+    return declared
+  }
+
+  setDistributionPreference(customerId: string, managedAccountId: string, method: DistributionMethod): ManagedAccount {
+    const acct = this.managedAccount(managedAccountId, customerId)
+    acct.distributionPreference = method
+    return acct
+  }
+
+  listDistributions(customerId: string): DistributionRecord[] {
+    this.assertCustomer(customerId)
+    return this.distributions
+      .filter((d) => d.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  listFees(customerId: string): FeeRecord[] {
+    this.assertCustomer(customerId)
+    return this.fees
+      .filter((f) => f.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  createContributionPlan(customerId: string, amountMinor: Minor, frequency: ContributionFrequency): ContributionPlan {
+    this.assertCustomer(customerId)
+    assertInt(amountMinor, 'contribution amount')
+    if (amountMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'contribution must be positive')
+    if (!(frequency in FREQUENCY_DAYS)) throw new ApexError('INVALID_AMOUNT', `unsupported frequency ${frequency}`)
+    const plan: ContributionPlan = {
+      id: this.id('cnp'),
+      customerId,
+      amountMinor,
+      frequency,
+      method: 'ach',
+      status: 'active',
+      nextRunStep: this.market.currentStep() + FREQUENCY_DAYS[frequency],
+      createdAt: Date.now(),
+    }
+    this.contributionPlans_.set(plan.id, plan)
+    return plan
+  }
+
+  private contributionPlan(customerId: string, planId: string): ContributionPlan {
+    const plan = this.contributionPlans_.get(planId)
+    if (!plan || plan.customerId !== customerId) {
+      throw new ApexError('NOT_FOUND', `contribution plan ${planId} not found`)
+    }
+    return plan
+  }
+
+  pauseContributionPlan(customerId: string, planId: string): ContributionPlan {
+    const plan = this.contributionPlan(customerId, planId)
+    if (plan.status !== 'active') throw new ApexError('INVALID_STATE', `plan is ${plan.status}`)
+    plan.status = 'paused'
+    return plan
+  }
+
+  resumeContributionPlan(customerId: string, planId: string): ContributionPlan {
+    const plan = this.contributionPlan(customerId, planId)
+    if (plan.status !== 'paused') throw new ApexError('INVALID_STATE', `plan is ${plan.status}`)
+    plan.status = 'active'
+    if (plan.nextRunStep <= this.market.currentStep()) {
+      plan.nextRunStep = this.market.currentStep() + FREQUENCY_DAYS[plan.frequency]
+    }
+    return plan
+  }
+
+  cancelContributionPlan(customerId: string, planId: string): ContributionPlan {
+    const plan = this.contributionPlan(customerId, planId)
+    if (plan.status === 'cancelled') throw new ApexError('INVALID_STATE', 'plan is already cancelled')
+    plan.status = 'cancelled'
+    return plan
+  }
+
+  contributionPlans(customerId: string): ContributionPlan[] {
+    this.assertCustomer(customerId)
+    return [...this.contributionPlans_.values()]
+      .filter((p) => p.customerId === customerId && p.status !== 'cancelled')
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  contributionEvents(customerId: string): ContributionEvent[] {
+    this.assertCustomer(customerId)
+    return this.contributionEvents_
+      .filter((e) => e.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  membershipPlan(customerId: string): MembershipPlanId {
+    return this.membership.get(customerId) ?? 'essential'
+  }
+
+  membershipPlans(): typeof MEMBERSHIP_PLANS {
+    return MEMBERSHIP_PLANS
+  }
+
+  subscribeMembership(customerId: string, planId: MembershipPlanId): MembershipPlanId {
+    this.assertCustomer(customerId)
+    if (!MEMBERSHIP_PLANS.some((m) => m.id === planId)) {
+      throw new ApexError('NOT_FOUND', `membership plan ${planId} not found`)
+    }
+    this.membership.set(customerId, planId)
+    return planId
+  }
+
+  cancelMembership(customerId: string): MembershipPlanId {
+    this.assertCustomer(customerId)
+    this.membership.set(customerId, 'essential')
+    return 'essential'
+  }
+
+  billingEvents(customerId: string): BillingEvent[] {
+    this.assertCustomer(customerId)
+    return this.billingEvents_
+      .filter((b) => b.customerId === customerId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  getProfile(customerId: string): FinancialProfile {
+    this.assertCustomer(customerId)
+    let profile = this.profiles.get(customerId)
+    if (!profile) {
+      profile = {
+        monthlyIncomeMinor: 0,
+        monthlyExpensesMinor: 0,
+        riskTolerance: 'Moderate',
+        horizon: '5–7 years',
+        distributionPreference: 'cash',
+      }
+      this.profiles.set(customerId, profile)
+    }
+    return profile
+  }
+
+  updateProfile(customerId: string, patch: Partial<FinancialProfile>): FinancialProfile {
+    const profile = this.getProfile(customerId)
+    Object.assign(profile, patch)
+    return profile
+  }
+
+  createGoal(customerId: string, name: string, targetMinor: Minor, targetMonths: number): WealthGoal {
+    this.assertCustomer(customerId)
+    assertInt(targetMinor, 'goal target')
+    if (targetMinor <= 0) throw new ApexError('INVALID_AMOUNT', 'goal target must be positive')
+    if (!Number.isInteger(targetMonths) || targetMonths < 1) {
+      throw new ApexError('INVALID_AMOUNT', 'goal horizon must be at least 1 month')
+    }
+    const goal: WealthGoal = {
+      id: this.id('goal'),
+      customerId,
+      name,
+      targetMinor,
+      targetMonths,
+      createdAt: Date.now(),
+    }
+    this.goals_.push(goal)
+    return goal
+  }
+
+  updateGoal(customerId: string, goalId: string, patch: Partial<Pick<WealthGoal, 'name' | 'targetMinor' | 'targetMonths'>>): WealthGoal {
+    const goal = this.goals_.find((g) => g.id === goalId && g.customerId === customerId)
+    if (!goal) throw new ApexError('NOT_FOUND', `goal ${goalId} not found`)
+    Object.assign(goal, patch)
+    return goal
+  }
+
+  deleteGoal(customerId: string, goalId: string): void {
+    const before = this.goals_.length
+    this.goals_ = this.goals_.filter((g) => !(g.id === goalId && g.customerId === customerId))
+    if (this.goals_.length === before) throw new ApexError('NOT_FOUND', `goal ${goalId} not found`)
+  }
+
+  goals(customerId: string): GoalView[] {
+    this.assertCustomer(customerId)
+    return this.goals_
+      .filter((g) => g.customerId === customerId)
+      .map((g) => {
+        const managed = this.managedAccounts(customerId).reduce((s, a) => {
+          return s + this.portfolioValue(a.id, customerId).totalMinor
+        }, 0)
+        const funds = [...this.fundPositions.values()]
+          .filter((p) => p.customerId === customerId)
+          .reduce((s, p) => s + this.fundValue(customerId, p.fundId), 0)
+        const currentMinor = managed + funds
+        const progressPct = Math.min(100, Math.round((currentMinor / g.targetMinor) * 100))
+        return { ...g, currentMinor, progressPct, requiredMonthlyMinor: requiredMonthly(currentMinor, g.targetMinor, g.targetMonths) }
+      })
+  }
+
+  insights(customerId: string): Insight[] {
+    this.assertCustomer(customerId)
+    const out: Insight[] = []
+    const accounts = this.managedAccounts(customerId)
+    const accrued = accounts.reduce((s, a) => s + a.incomeAccruedMinor, 0)
+    if (accrued > 0) {
+      const oldest = Math.min(...accounts.map((a) => a.lastAccrualStep))
+      const elapsed = Math.max(1, this.market.currentStep() - oldest)
+      const annualized = Math.round((accrued * 365) / elapsed)
+      out.push({
+        title: 'Income run-rate',
+        detail: `Your portfolios have accrued ${fmtUsd(accrued)} of income. At the current pace that is roughly ${fmtUsd(annualized)} per year before fees.`,
+        tone: 'pos',
+      })
+    }
+    const feesBilled = this.fees
+      .filter((f) => f.customerId === customerId && f.status === 'billed')
+      .reduce((s, f) => s + f.amountMinor, 0)
+    if (feesBilled > 0) {
+      out.push({
+        title: 'Management fees',
+        detail: `You have been billed ${fmtUsd(feesBilled)} in management fees so far. Fees are calculated monthly on managed portfolio value, never on Apex Cash.`,
+        tone: 'info',
+      })
+    }
+    const values = accounts.map((a) => ({ pkg: a.packageId, value: this.portfolioValue(a.id, customerId).totalMinor }))
+    const managedTotal = values.reduce((s, v) => s + v.value, 0)
+    if (managedTotal > 0) {
+      const largest = values.reduce((a, b) => (b.value > a.value ? b : a))
+      const share = Math.round((largest.value / managedTotal) * 100)
+      out.push({
+        title: 'Allocation concentration',
+        detail:
+          share > 60
+            ? `${packageById(largest.pkg).name} holds ${share}% of your managed investments. Consider whether a broader allocation fits your goals.`
+            : `Your largest allocation is ${packageById(largest.pkg).name} at ${share}% of managed investments.`,
+        tone: share > 60 ? 'warn' : 'info',
+      })
+    }
+    const cash = this.balances(customerId)
+    const ov = this.overview(customerId)
+    if (ov.totalMinor > 0) {
+      const cashShare = Math.round((cash.availableMinor / ov.totalMinor) * 100)
+      out.push({
+        title: 'Cash position',
+        detail: `${fmtUsd(cash.availableMinor)} (${cashShare}%) of your wealth is available cash, ready to allocate or withdraw at any time.`,
+        tone: 'info',
+      })
+    }
+    return out
+  }
+}
+
+const FREQUENCY_DAYS: Record<ContributionFrequency, number> = {
+  weekly: 7,
+  monthly: 30,
+  quarterly: 90,
+}
+
+const ASSUMED_ANNUAL_RETURN = 0.06
+
+function requiredMonthly(currentMinor: number, targetMinor: number, months: number): Minor {
+  const r = ASSUMED_ANNUAL_RETURN / 12
+  const grown = currentMinor * Math.pow(1 + r, months)
+  const shortfall = targetMinor - grown
+  if (shortfall <= 0) return 0
+  const factor = Math.pow(1 + r, months) - 1
+  if (factor <= 0) return Math.round(shortfall / months)
+  return Math.round((shortfall * r) / factor)
+}
+
+function fmtUsd(m: Minor): string {
+  const abs = Math.abs(Math.round(m))
+  return `${m < 0 ? '-' : ''}$${Math.floor(abs / 100).toLocaleString('en-US')}.${String(abs % 100).padStart(2, '0')}`
 }
 
 function classifyActivity(description: string): ActivityRow['kind'] {
+  if (description.includes('recurring')) return 'contribution'
+  if (description.startsWith('Distribution')) return 'distribution'
+  if (description.startsWith('Management fee')) return 'fee'
   if (description.startsWith('Deposit')) return 'deposit'
   if (description.startsWith('Withdrawal')) return 'withdrawal'
   if (description.startsWith('Allocated')) return 'allocation'
@@ -783,12 +1347,12 @@ function classifyActivity(description: string): ActivityRow['kind'] {
 export function createDemoEngine(seed = 7): { engine: ApexEngine; customerId: string } {
   const engine = new ApexEngine(seed)
   const customer = engine.registerCustomer('Avery Chen', 'avery@example.com')
-  const deposit = engine.deposit(customer.id, 1_000_000, { method: 'ach', idempotencyKey: 'seed-deposit' })
+  const deposit = engine.deposit(customer.id, 1_500_000, { method: 'ach', idempotencyKey: 'seed-deposit' })
   engine.confirmDeposit(deposit.id)
   engine.allocateToPackage(customer.id, 'preserve', 100_000, { idempotencyKey: 'seed-alloc-preserve' })
   engine.allocateToPackage(customer.id, 'balanced', 200_000, { idempotencyKey: 'seed-alloc-balanced' })
   engine.allocateToPackage(customer.id, 'growth', 250_000, { idempotencyKey: 'seed-alloc-growth' })
-  engine.allocateToPackage(customer.id, 'income', 150_000, { idempotencyKey: 'seed-alloc-income' })
+  engine.allocateToPackage(customer.id, 'income', 500_000, { idempotencyKey: 'seed-alloc-income' })
   for (let i = 0; i < 3; i++) engine.market.advance()
   return { engine, customerId: customer.id }
 }

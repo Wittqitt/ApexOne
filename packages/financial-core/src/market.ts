@@ -5,8 +5,9 @@ export class MarketSimulator {
 
   constructor(private seed = 7) {}
 
-  advance(): void {
-    this.step += 1
+  advance(count = 1): void {
+    if (!Number.isInteger(count) || count < 1) throw new Error('advance count must be a positive integer')
+    this.step += count
   }
 
   currentStep(): number {
