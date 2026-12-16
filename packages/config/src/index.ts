@@ -35,10 +35,23 @@ export interface SecurityDef {
   liquid: boolean
   valuationFrequency: 'daily' | 'quarterly'
   yieldBps: number
+  /** Tradable instrument family. Omitted on legacy portfolio sleeves. */
+  instrumentType?: 'stock' | 'etf' | 'bond' | 'future' | 'option' | 'sleeve'
+  symbol?: string
+  exchange?: string
 }
 
 export const SECURITIES: SecurityDef[] = [
-  { id: 'gov10y', name: 'US Treasury 10Y Bond', assetClass: 'govt_bonds', price: 100.25, vol: 0.004, drift: 0.0004, liquid: true, valuationFrequency: 'daily', yieldBps: 450 },
+  // Tradable demo instruments. Prices are deterministic simulation inputs, not quotes.
+  { id: 'aapl', name: 'Apple Inc.', symbol: 'AAPL', exchange: 'NASDAQ', instrumentType: 'stock', assetClass: 'us_equity', price: 213.07, vol: 0.018, drift: 0.0004, liquid: true, valuationFrequency: 'daily', yieldBps: 50 },
+  { id: 'msft', name: 'Microsoft Corp.', symbol: 'MSFT', exchange: 'NASDAQ', instrumentType: 'stock', assetClass: 'us_equity', price: 448.12, vol: 0.016, drift: 0.0004, liquid: true, valuationFrequency: 'daily', yieldBps: 70 },
+  { id: 'nvda', name: 'NVIDIA Corp.', symbol: 'NVDA', exchange: 'NASDAQ', instrumentType: 'stock', assetClass: 'us_equity', price: 142.44, vol: 0.03, drift: 0.0006, liquid: true, valuationFrequency: 'daily', yieldBps: 0 },
+  { id: 'spy', name: 'SPDR S&P 500 ETF', symbol: 'SPY', exchange: 'NYSE Arca', instrumentType: 'etf', assetClass: 'us_equity', price: 598.25, vol: 0.012, drift: 0.0003, liquid: true, valuationFrequency: 'daily', yieldBps: 120 },
+  { id: 'qqq', name: 'Invesco QQQ ETF', symbol: 'QQQ', exchange: 'NASDAQ', instrumentType: 'etf', assetClass: 'us_equity', price: 520.18, vol: 0.016, drift: 0.0004, liquid: true, valuationFrequency: 'daily', yieldBps: 60 },
+  { id: 'ief', name: 'iShares 7-10 Year Treasury Bond ETF', symbol: 'IEF', exchange: 'NASDAQ', instrumentType: 'etf', assetClass: 'govt_bonds', price: 94.63, vol: 0.005, drift: 0.0001, liquid: true, valuationFrequency: 'daily', yieldBps: 400 },
+  { id: 'tlt', name: 'iShares 20+ Year Treasury Bond ETF', symbol: 'TLT', exchange: 'NASDAQ', instrumentType: 'etf', assetClass: 'govt_bonds', price: 88.15, vol: 0.011, drift: 0.0001, liquid: true, valuationFrequency: 'daily', yieldBps: 430 },
+  { id: 'es_demo', name: 'E-mini S&P 500 Future (demo)', symbol: 'ES', exchange: 'CME', instrumentType: 'future', assetClass: 'us_equity', price: 6025, vol: 0.014, drift: 0.0002, liquid: false, valuationFrequency: 'daily', yieldBps: 0 },
+  { id: 'gov10y', name: 'US Treasury 10Y Bond', symbol: 'UST10Y', instrumentType: 'bond', assetClass: 'govt_bonds', price: 100.25, vol: 0.004, drift: 0.0004, liquid: true, valuationFrequency: 'daily', yieldBps: 450 },
   { id: 'igcorp', name: 'IG Corporate Bond ETF', assetClass: 'corp_bonds', price: 105.4, vol: 0.006, drift: 0.0005, liquid: true, valuationFrequency: 'daily', yieldBps: 500 },
   { id: 'useq', name: 'US Total Market ETF', assetClass: 'us_equity', price: 252.1, vol: 0.012, drift: 0.006, liquid: true, valuationFrequency: 'daily', yieldBps: 150 },
   { id: 'intl', name: 'International Developed ETF', assetClass: 'intl_equity', price: 71.85, vol: 0.013, drift: 0.005, liquid: true, valuationFrequency: 'daily', yieldBps: 200 },

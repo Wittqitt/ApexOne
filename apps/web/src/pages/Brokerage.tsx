@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { SECURITIES } from '@apex/config'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
@@ -6,6 +6,8 @@ import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../u
 function fmtPrice(priceCents: number): string {
   return `$${(priceCents / 100).toFixed(2)}`
 }
+
+type LiveQuote = { symbol: string; price: number; currency?: string; marketTime?: number; fetchedAt: number }
 
 export default function Brokerage() {
   const { engine, customerId, bump } = useStore()
@@ -18,6 +20,9 @@ export default function Brokerage() {
   const [trailBps, setTrailBps] = useState('200')
   const [timeInForce, setTimeInForce] = useState<'gtc' | 'gtd'>('gtc')
   const [expiresIn, setExpiresIn] = useState('10')
+  const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({})
+  const [quoteStatus, setQuoteStatus] = useState<'loading' | 'live' | 'unavailable'>('loading')
+  const [quoteError, setQuoteError] = useState('')
 
   const balance = engine.brokerageBalance(customerId)
   const valuation = engine.brokerageValue(customerId)
@@ -27,6 +32,32 @@ export default function Brokerage() {
   const watchlist = engine.watchlist(customerId)
   const tradable = engine.tradableSecurities()
   const step = engine.marketStep()
+  const instruments = tradable.filter((s) => ['stock', 'etf', 'bond'].includes(s.instrumentType ?? ''))
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const results = await Promise.all(instruments.filter((s) => s.symbol).map(async (s) => {
+          const response = await fetch(`/api/marketdata/${encodeURIComponent(s.symbol!)}?range=1d&interval=1m`)
+          if (!response.ok) throw new Error(`Quote request failed (${response.status})`)
+          const payload = await response.json()
+          const result = payload?.chart?.result?.[0]
+          const price = result?.meta?.regularMarketPrice
+          if (typeof price !== 'number' || !Number.isFinite(price)) throw new Error(`No quote for ${s.symbol}`)
+          return [s.id, { symbol: s.symbol!, price, currency: result.meta.currency, marketTime: result.meta.regularMarketTime, fetchedAt: Date.now() }] as const
+        }))
+        if (active) { setQuotes(Object.fromEntries(results)); setQuoteStatus('live'); setQuoteError('') }
+      } catch (e) {
+        if (active) { setQuoteStatus('unavailable'); setQuoteError(e instanceof Error ? e.message : 'Quote feed unavailable') }
+      }
+    }
+    void load()
+    const timer = window.setInterval(load, 60_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [instruments.map((s) => `${s.id}:${s.symbol}`).join('|')])
+
+  const quotePriceCents = (id: string) => quotes[id] ? Math.round(quotes[id].price * 100) : engine.priceCents(id)
 
   const act = (fn: () => void) => {
     try {
@@ -55,6 +86,19 @@ export default function Brokerage() {
         />
       </div>
 
+      <Card title="Market board" subtitle="Yahoo Finance chart feed · refreshed every 60 seconds">
+        <div className={quoteStatus === 'live' ? 'banner-ok' : 'banner-warn'} style={{ marginBottom: 12 }}>
+          {quoteStatus === 'live' ? 'External market data loaded. Quotes may be delayed; check each exchange and provider terms.' : `External feed unavailable${quoteError ? `: ${quoteError}` : ''}. Showing simulated demo prices.`}
+        </div>
+        <table className="tbl"><thead><tr><th>Symbol</th><th>Instrument</th><th>Venue</th><th className="right">Price</th><th>Quote time</th></tr></thead>
+          <tbody>{instruments.filter((s) => s.symbol).map((s) => {
+            const q = quotes[s.id]
+            return <tr key={s.id}><td><b>{s.symbol}</b></td><td>{s.name}</td><td className="muted">{s.exchange ?? '—'}</td><td className="right">{q ? `$${q.price.toFixed(2)}` : fmtPrice(engine.priceCents(s.id))}{!q && <span className="muted small"> · demo</span>}</td><td className="muted small">{q?.marketTime ? new Date(q.marketTime * 1000).toLocaleTimeString() : q ? 'Provider timestamp unavailable' : '—'}</td></tr>
+          })}</tbody>
+        </table>
+        <p className="muted small">Quotes are for display only. Simulated orders and portfolio valuations continue to use the local simulator; no orders are sent to a broker.</p>
+      </Card>
+
       <div className="grid-2">
         <Card title="Funding" subtitle="Brokerage money moves only by explicit transfer — it never touches managed portfolios or FX">
           <div className="goal-form">
@@ -76,9 +120,9 @@ export default function Brokerage() {
           <div className="goal-form">
             <Field label="Security">
               <select value={securityId} onChange={(e) => setSecurityId(e.target.value)}>
-                {tradable.map((s) => (
+                {tradable.filter((s) => ['stock', 'etf', 'bond'].includes(s.instrumentType ?? '')).map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} — {fmtPrice(engine.priceCents(s.id))}
+                    {s.name} — {fmtPrice(quotePriceCents(s.id))}
                   </option>
                 ))}
               </select>
