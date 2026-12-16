@@ -1,0 +1,105 @@
+import React, { useState } from 'react'
+import { StoreProvider, useStore } from './store.js'
+import { fmt, cls } from './ui.js'
+import Overview from './pages/Overview.js'
+import Cash from './pages/Cash.js'
+import Portfolios from './pages/Portfolios.js'
+import Funds from './pages/Funds.js'
+import Distributions from './pages/Distributions.js'
+import Wealth from './pages/Wealth.js'
+import Reports from './pages/Reports.js'
+import Brokerage from './pages/Brokerage.js'
+import Retirement from './pages/Retirement.js'
+import Fx from './pages/Fx.js'
+import Activity from './pages/Activity.js'
+import Settings from './pages/Settings.js'
+import Home from './pages/Home.js'
+import Onboarding from './pages/Onboarding.js'
+import NotificationsBell from './NotificationsBell.js'
+
+const NAV = [
+  { id: 'overview', label: 'Overview', icon: '◧' },
+  { id: 'cash', label: 'Apex Cash', icon: '💵' },
+  { id: 'wealth', label: 'My Wealth', icon: '🎯' },
+  { id: 'portfolios', label: 'Managed Portfolios', icon: '🏛' },
+  { id: 'funds', label: 'Funds', icon: '🌐' },
+  { id: 'distributions', label: 'Distributions', icon: '💸' },
+  { id: 'brokerage', label: 'Brokerage', icon: '📈' },
+  { id: 'forex', label: 'Forex', icon: '💱' },
+  { id: 'retirement', label: 'Retirement', icon: '🛡' },
+  { id: 'activity', label: 'Activity', icon: '≡' },
+  { id: 'reports', label: 'Reports', icon: '📄' },
+  { id: 'settings', label: 'Settings', icon: '⚙' },
+]
+
+function Shell() {
+  const [route, setRoute] = useState('overview')
+  const { engine, customerId } = useStore()
+  const b = engine.balances(customerId)
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">A</span>
+          <div>
+            <b>Apex One</b>
+            <span className="brand-sub">Wealth Management</span>
+          </div>
+        </div>
+        <nav>
+          {NAV.map((n) => (
+            <button
+              key={n.id}
+              className={cls('nav-item', route === n.id && 'active')}
+              onClick={() => setRoute(n.id)}
+            >
+              <span className="nav-icon">{n.icon}</span>
+              {n.label}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <span className="brand-sub">Available cash</span>
+          <b>{fmt(b.availableMinor)}</b>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="topbar">
+          <h1>{NAV.find((n) => n.id === route)?.label}</h1>
+          <div className="topbar-right">
+            <span className="chip chip-cash">Cash {fmt(b.availableMinor)}</span>
+            <NotificationsBell />
+          </div>
+        </header>
+        {route === 'overview' && <Overview go={setRoute} />}
+        {route === 'cash' && <Cash go={setRoute} />}
+        {route === 'portfolios' && <Portfolios />}
+        {route === 'funds' && <Funds />}
+        {route === 'activity' && <Activity />}
+        {route === 'settings' && <Settings />}
+        {route === 'forex' && <Fx />}
+        {route === 'wealth' && <Wealth />}
+        {route === 'distributions' && <Distributions />}
+        {route === 'reports' && <Reports />}
+        {route === 'brokerage' && <Brokerage />}
+        {route === 'retirement' && <Retirement />}
+      </main>
+    </div>
+  )
+}
+
+function AuthGate() {
+  const { status } = useStore()
+  if (status === 'active') return <Shell />
+  if (status === 'pending-review' || status === 'rejected') return <Onboarding />
+  return <Home />
+}
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <AuthGate />
+    </StoreProvider>
+  )
+}
