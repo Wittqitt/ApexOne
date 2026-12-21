@@ -2,14 +2,14 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { closeDatabase, pool } from './db.mjs'
+import { closeDatabase, getPool } from './db.mjs'
 
 const migrationsDir = fileURLToPath(new URL('./migrations/', import.meta.url))
 const lockKey = [1_094_815_972, 1_128_687_940]
 
 async function migrate() {
   if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL before running migrations')
-  const client = await pool.connect()
+  const client = await getPool().connect()
   let lockHeld = false
   try {
     await client.query('SELECT pg_advisory_lock($1, $2)', lockKey)
