@@ -6,12 +6,14 @@ const databaseUrl = process.env.DATABASE_URL
 
 let poolInstance
 
+const urlWantsSsl = /[?&]sslmode=(require|verify-ca|verify-full)/.test(databaseUrl ?? '')
+
 export function getPool() {
   if (!poolInstance) {
     if (production && !databaseUrl) {
       throw new Error('DATABASE_URL is required in production')
     }
-    if (production && process.env.DB_SSL !== 'true') {
+    if (production && process.env.DB_SSL !== 'true' && !urlWantsSsl) {
       throw new Error('DB_SSL=true is required in production')
     }
     poolInstance = new Pool({
@@ -20,8 +22,8 @@ export function getPool() {
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
       application_name: 'apex-one-web',
-      ...(process.env.DB_SSL === 'true'
-        ? { ssl: { rejectUnauthorized: true } }
+      ...(process.env.DB_SSL === 'true' || urlWantsSsl
+        ? { ssl: { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } }
         : {}),
     })
     poolInstance.on('error', (error) => {

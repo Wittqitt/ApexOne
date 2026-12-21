@@ -25,3 +25,13 @@ To enable the secure path, set all of the following in the server environment (s
 - `APP_ORIGIN` (or `BASE_URL`) — the app origin, e.g. `http://localhost:5173`; must be HTTPS in production.
 
 The session handler also persists sessions, users and roles in that database, so the secure path stays unavailable until both the database and the identity provider are configured. This split is intentional: the prototype remains usable locally while the production-grade identity stack is being connected.
+
+### Troubleshooting the secure path
+
+When `/api/auth/login` returns `502 {"error":"request_failed"}`, the **dev terminal prints the real cause** in a `[auth] ... failed during <stage>` line (secrets redacted). The most common causes:
+
+- **Hosted Postgres (Neon/Supabase) requires TLS.** Set `DB_SSL=true` or append `?sslmode=require` to `DATABASE_URL`. Without TLS the connection fails at the first query.
+- **Migrations missing.** The schema (`apex` tables) must exist: run `npm run db:migrate -w apps/web` once after creating the database.
+- **Wrong Auth0 application type or callback.** Use a *Regular Web Application*; register the callback exactly as `http://localhost:5173/api/auth/callback`; set `ISSUER_BASE_URL` to `https://<tenant>.us.auth0.com/` (with `https://`).
+- **`APP_ORIGIN` must be the bare origin** (`http://localhost:5173`) with no path, query, or trailing page.
+- **Restart after every env change**, and remember a failed OIDC discovery is cached until restart. If the sign-in worked before you changed settings, restart the dev server first.
