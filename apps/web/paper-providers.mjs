@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto'
+import https from 'node:https'
 
-const providers = new Set(['alpaca', 'bybit', 'oanda'])
+const providers = new Set(['alpaca', 'bybit', 'oanda', 'ibkr'])
 const symbols = new Set(['AAPL', 'MSFT', 'NVDA', 'SPY', 'QQQ', 'IEF', 'TLT'])
 const cryptoSymbols = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT'])
 const fxPairs = new Set(['EUR_USD', 'GBP_USD', 'AUD_USD', 'NZD_USD'])
@@ -59,6 +60,9 @@ function credentials(provider) {
     : null
   if (provider === 'oanda') return process.env.OANDA_PRACTICE_TOKEN && process.env.OANDA_PRACTICE_ACCOUNT_ID
     ? { token: process.env.OANDA_PRACTICE_TOKEN, accountId: process.env.OANDA_PRACTICE_ACCOUNT_ID }
+    : null
+  if (provider === 'ibkr') return process.env.IBKR_GATEWAY_URL
+    ? { gatewayUrl: process.env.IBKR_GATEWAY_URL.replace(/\/$/, ''), accountId: process.env.IBKR_ACCOUNT_ID ?? '', allowSelfSigned: process.env.IBKR_ALLOW_SELF_SIGNED === 'true' }
     : null
   return null
 }
@@ -126,6 +130,64 @@ async function oanda(provider, method, path, body) {
   })
 }
 
+const conidCache = new Map()
+
+function ibkrRequest(creds, method, path, body) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(`${creds.gatewayUrl}${path}`)
+    const payload = body ? JSON.stringify(body) : null
+    const req = https.request(target, {
+      method,
+      rejectUnauthorized: !creds.allowSelfSigned,
+      timeout: 10_000,
+      headers: {
+        Accept: 'application/json',
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+      },
+    }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8')
+        let result
+        try { result = raw ? JSON.parse(raw) : {} } catch { reject(fail(502, 'IBKR gateway returned an invalid response')); return }
+        if (res.statusCode && res.statusCode >= 400) {
+          const message = result?.error ?? result?.message ?? `IBKR gateway request failed (${res.statusCode})`
+          reject(fail(res.statusCode < 500 ? 400 : 502, String(message).slice(0, 300)))
+          return
+        }
+        resolve(result)
+      })
+    })
+    req.on('timeout', () => { req.destroy(); reject(fail(504, 'IBKR gateway timed out — is the Client Portal gateway running and logged in?')) })
+    req.on('error', (error) => reject(fail(502, `IBKR gateway unreachable: ${error.message}`)))
+    if (payload) req.write(payload)
+    req.end()
+  })
+}
+
+async function ibkrAccountId(creds) {
+  if (creds.accountId) return creds.accountId
+  const data = await ibkrRequest(creds, 'GET', '/v1/api/iserver/accounts')
+  const id = Array.isArray(data?.accounts)
+    ? (typeof data.accounts[0] === 'string' ? data.accounts[0] : data.accounts[0]?.accountId)
+    : data?.accounts?.ids?.[0]
+  if (!id) throw fail(502, 'IBKR gateway returned no accounts — complete the gateway login')
+  return id
+}
+
+async function ibkrConidFor(symbol) {
+  const cached = conidCache.get(symbol)
+  if (cached) return cached
+  const creds = credentials('ibkr')
+  if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+  const data = await ibkrRequest(creds, 'GET', `/v1/api/iserver/secdef/search?symbol=${encodeURIComponent(symbol)}&name=true`)
+  const conid = data?.conids?.[0]?.conid
+  if (!conid) throw fail(400, `IBKR returned no contract for symbol ${symbol}`)
+  conidCache.set(symbol, conid)
+  return conid
+}
+
 async function account(provider) {
   if (provider === 'alpaca') {
     const data = await alpaca(provider, 'GET', '/v2/account')
@@ -136,6 +198,23 @@ async function account(provider) {
     const wallet = data.result?.list?.[0]
     if (!wallet) throw fail(502, 'Bybit Demo returned no unified account')
     return { provider, environment: 'demo', connected: true, accountId: wallet.accountType, equity: wallet.totalEquity, cash: wallet.totalWalletBalance, available: wallet.totalAvailableBalance, currency: 'USD' }
+  }
+  if (provider === 'ibkr') {
+    const creds = credentials('ibkr')
+    if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+    const [authStatus, accountId] = await Promise.all([
+      ibkrRequest(creds, 'GET', '/v1/api/iserver/auth/status'),
+      ibkrAccountId(creds),
+    ])
+    return {
+      provider,
+      environment: 'paper',
+      connected: Boolean(authStatus?.authenticated && authStatus?.connected),
+      accountId,
+      status: authStatus?.authenticated ? 'OPEN' : 'SESSION_EXPIRED',
+      currency: 'USD',
+      message: authStatus?.authenticated ? undefined : 'Gateway session expired — re-authenticate the Client Portal gateway.',
+    }
   }
   const data = await oanda(provider, 'GET', '/summary')
   const acct = data.account
@@ -156,6 +235,12 @@ async function listOrders(provider, query) {
     for (const order of [...(history.result?.list ?? []), ...(open.result?.list ?? [])]) combined.set(order.orderId, order)
     return { result: { list: [...combined.values()].sort((a, b) => Number(b.createdTime) - Number(a.createdTime)).slice(0, 50) } }
   }
+  if (provider === 'ibkr') {
+    const creds = credentials('ibkr')
+    if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+    const accountId = await ibkrAccountId(creds)
+    return ibkrRequest(creds, 'GET', `/v1/api/iserver/account/${encodeURIComponent(accountId)}/orders`)
+  }
   return oanda(provider, 'GET', '/orders?state=ALL&count=50')
 }
 
@@ -169,7 +254,68 @@ async function listPositions(provider, query) {
     }
     return bybit(provider, 'GET', '/v5/position/list', { category, settleCoin: 'USDT' })
   }
+  if (provider === 'ibkr') {
+    const creds = credentials('ibkr')
+    if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+    const accountId = await ibkrAccountId(creds)
+    return ibkrRequest(creds, 'GET', `/v1/api/portfolio/${encodeURIComponent(accountId)}/positions/0`)
+  }
   return oanda(provider, 'GET', '/openTrades')
+}
+
+async function listFills(provider, query) {
+  if (provider === 'alpaca') {
+    const activities = await alpaca(provider, 'GET', '/v2/account/activities/FILL?pageSize=100')
+    return (Array.isArray(activities) ? activities : []).map((a) => ({
+      executionId: String(a.id ?? a.activity_id ?? ''),
+      providerOrderId: a.order_id ?? undefined,
+      symbol: String(a.symbol ?? '').toUpperCase(),
+      side: String(a.side ?? '').toLowerCase() === 'sell' ? 'sell' : 'buy',
+      qty: Number(a.qty),
+      price: Number(a.price),
+      ts: a.transaction_time ? Date.parse(a.transaction_time) : undefined,
+    }))
+  }
+  if (provider === 'bybit') {
+    const category = query.category === 'linear' ? 'linear' : 'spot'
+    const data = await bybit(provider, 'GET', '/v5/execution/list', { category, limit: '50' })
+    return (data.result?.list ?? []).map((e) => ({
+      executionId: String(e.execId ?? ''),
+      providerOrderId: e.orderId ?? undefined,
+      symbol: String(e.symbol ?? '').toUpperCase(),
+      side: String(e.side ?? '').toLowerCase() === 'sell' ? 'sell' : 'buy',
+      qty: Number(e.execQty),
+      price: Number(e.execPrice),
+      ts: e.execTime ? Number(e.execTime) : undefined,
+    }))
+  }
+  if (provider === 'ibkr') {
+    const creds = credentials('ibkr')
+    if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+    const data = await ibkrRequest(creds, 'GET', '/v1/api/iserver/account/trades')
+    return (data?.trades ?? []).map((t) => ({
+      executionId: String(t.executionId ?? t.reportId ?? ''),
+      providerOrderId: t.orderId ?? undefined,
+      symbol: String(t.symbol ?? t.contractDescription ?? '').toUpperCase(),
+      side: String(t.side ?? '').toUpperCase() === 'SELL' ? 'sell' : 'buy',
+      qty: Number(t.size),
+      price: Number(t.price),
+      ts: t.tradeTime ? Date.parse(t.tradeTime) : undefined,
+    }))
+  }
+  const data = await oanda(provider, 'GET', '/transactions?pageSize=100')
+  return (data.transactions ?? [])
+    .filter((t) => t.type === 'ORDER_FILL')
+    .map((t) => ({
+      executionId: String(t.id ?? ''),
+      providerOrderId: t.orderID ?? undefined,
+      symbol: String(t.instrument ?? '').toUpperCase(),
+      side: Number(t.units ?? 0) < 0 ? 'sell' : 'buy',
+      qty: Math.abs(Number(t.units ?? 0)),
+      price: Number(t.price),
+      ts: t.time ? Date.parse(t.time) : undefined,
+    }))
+    .filter((f) => f.qty > 0)
 }
 
 function positive(value, label) {
@@ -202,6 +348,22 @@ async function placeOrder(provider, body) {
     else if (category === 'spot' && side === 'buy') request.marketUnit = 'baseCoin'
     return bybit(provider, 'POST', '/v5/order/create', {}, request)
   }
+  if (provider === 'ibkr') {
+    const creds = credentials('ibkr')
+    if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+    const accountId = await ibkrAccountId(creds)
+    const conid = Number(body.conid) > 0 ? Number(body.conid) : await ibkrConidFor(String(body.symbol ?? '').toUpperCase())
+    const request = {
+      conid,
+      side: side === 'buy' ? 'BUY' : 'SELL',
+      quantity: qty,
+      type: type === 'limit' ? 'LMT' : 'MKT',
+      tif: 'DAY',
+      ...(type === 'limit' ? { price: positive(body.limitPrice, 'Limit price') } : {}),
+    }
+    const result = await ibkrRequest(creds, 'POST', `/v1/api/iserver/account/${encodeURIComponent(accountId)}/orders`, { orders: [request] })
+    return Array.isArray(result) ? result[0] : result
+  }
   const instrument = String(body.instrument ?? '').toUpperCase()
   if (!fxPairs.has(instrument)) throw fail(400, 'Unsupported OANDA Practice pair')
   const signedUnits = side === 'buy' ? qty : -qty
@@ -223,6 +385,12 @@ async function cancelOrder(provider, body) {
     if (!cryptoSymbols.has(symbol)) throw fail(400, 'Unsupported Bybit Demo symbol')
     return bybit(provider, 'POST', '/v5/order/cancel', {}, { category, symbol, orderId })
   }
+  if (provider === 'ibkr') {
+    const creds = credentials('ibkr')
+    if (!creds) throw fail(503, 'IBKR gateway URL is not configured on the server')
+    const accountId = await ibkrAccountId(creds)
+    return ibkrRequest(creds, 'DELETE', `/v1/api/iserver/account/${encodeURIComponent(accountId)}/order/${encodeURIComponent(orderId)}`)
+  }
   return oanda(provider, 'PUT', `/orders/${encodeURIComponent(orderId)}/cancel`)
 }
 
@@ -238,11 +406,11 @@ export function createPaperProviderHandler() {
     if (limited(request)) { json(response, 429, { error: 'rate_limited', message: 'Please wait before retrying.' }); return true }
     const path = url.pathname.slice('/api/trading/'.length)
     const provider = String(url.searchParams.get('provider') ?? '')
-    if (!providers.has(provider)) { json(response, 400, { error: 'invalid_provider', message: 'Choose Alpaca Paper, Bybit Demo, or OANDA Practice.' }); return true }
+    if (!providers.has(provider)) { json(response, 400, { error: 'invalid_provider', message: 'Choose Alpaca Paper, Bybit Demo, IBKR Paper, or OANDA Practice.' }); return true }
     try {
       if (path === 'status' && request.method === 'GET') {
         const configured = Boolean(credentials(provider))
-        const data = configured ? await account(provider) : { provider, environment: { alpaca: 'paper', bybit: 'demo', oanda: 'practice' }[provider], connected: false, message: 'Provider credentials are not configured on the server.' }
+        const data = configured ? await account(provider) : { provider, environment: { alpaca: 'paper', bybit: 'demo', oanda: 'practice', ibkr: 'paper' }[provider], connected: false, message: 'Provider credentials are not configured on the server.' }
         data.ordersEnabled = paperOrderingEnabled()
         json(response, 200, data); return true
       }
@@ -264,6 +432,12 @@ export function createPaperProviderHandler() {
         if (!allowed) throw fail(400, 'Unsupported OANDA Practice instruments')
         const data = await oanda(provider, 'GET', `/pricing?instruments=${encodeURIComponent(requested.join(','))}`)
         json(response, 200, { provider, prices: data.prices ?? [] }); return true
+      }
+      if (path === 'fills' && request.method === 'GET') {
+        if (!credentials(provider)) throw fail(503, 'Provider credentials are not configured on the server')
+        const fills = await listFills(provider, url.searchParams)
+        json(response, 200, { provider, fills })
+        return true
       }
       if (path === 'orders' && request.method === 'POST') {
         if (!paperOrderingEnabled()) throw fail(403, 'Paper order entry is disabled. Set APEX_PAPER_ORDERING_ENABLED=true after configuring provider Demo, Paper, or Practice credentials.')

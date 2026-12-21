@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 
-type Provider = 'alpaca' | 'oanda'
+type Provider = 'alpaca' | 'oanda' | 'ibkr'
 type Instrument = { value: string; label: string }
 type Account = { connected: boolean; ordersEnabled: boolean; environment: string; accountId?: string; status?: string; currency?: string; cash?: string; equity?: string; buyingPower?: string; marginAvailable?: string; message?: string }
 type ProviderOrder = Record<string, unknown>
@@ -23,12 +23,12 @@ export default function ProviderPracticePanel({ provider, instruments, assetClas
   const [instrument, setInstrument] = useState(instruments[0]?.value ?? '')
   const [side, setSide] = useState<'buy' | 'sell'>('buy')
   const [type, setType] = useState<'market' | 'limit'>('market')
-  const [quantity, setQuantity] = useState(provider === 'oanda' ? '1000' : '1')
+  const [quantity, setQuantity] = useState(provider === 'alpaca' ? '1' : '1000')
   const [limitPrice, setLimitPrice] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const name = provider === 'alpaca' ? 'Alpaca Paper' : 'OANDA Practice'
+  const name = provider === 'alpaca' ? 'Alpaca Paper' : provider === 'ibkr' ? 'IBKR Paper' : 'OANDA Practice'
   const query = `provider=${provider}`
 
   const refresh = useCallback(async () => {
@@ -70,7 +70,9 @@ export default function ProviderPracticePanel({ provider, instruments, assetClas
     try {
       const body = provider === 'alpaca'
         ? { symbol: instrument, assetClass: assetClass ?? 'equity', side, type, qty: quantity, ...(type === 'limit' ? { limitPrice } : {}) }
-        : { instrument, side, type, qty: quantity, ...(type === 'limit' ? { limitPrice } : {}) }
+        : provider === 'ibkr'
+          ? { symbol: instrument, side, type, qty: quantity, ...(type === 'limit' ? { limitPrice } : {}) }
+          : { instrument, side, type, qty: quantity, ...(type === 'limit' ? { limitPrice } : {}) }
       const response = await fetch(`/api/trading/orders?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const data = await response.json()
       if (!response.ok) throw new Error(data.message || `${name} rejected the order`)
@@ -101,8 +103,8 @@ export default function ProviderPracticePanel({ provider, instruments, assetClas
       <div className="provider-practice-form"><label>Instrument<select value={instrument} onChange={(e) => setInstrument(e.target.value)}>{instruments.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label><label>Side<select value={side} onChange={(e) => setSide(e.target.value as 'buy' | 'sell')}><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label>Type<select value={type} onChange={(e) => setType(e.target.value as 'market' | 'limit')}><option value="market">Market</option><option value="limit">Limit</option></select></label><label>Quantity<input inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>{type === 'limit' && <label>Limit price<input inputMode="decimal" value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} /></label>}<button disabled={!account.ordersEnabled || busy || !quantity || (type === 'limit' && !limitPrice)} onClick={() => void submit()}>{busy ? `Sending to ${name}…` : account.ordersEnabled ? 'Submit provider paper order' : 'Order entry disabled'}</button></div>
       {!account.ordersEnabled && <p className="provider-practice-note">Order entry is disabled. Configure the provider credentials and set APEX_PAPER_ORDERING_ENABLED=true on the server to enable paper orders.</p>}
       <div className="provider-practice-orders"><strong>Provider order history</strong>{orders.length ? <div className="provider-order-list">{orders.slice(0, 12).map((order, index) => <div className="provider-order-row" key={`${idOf(order)}-${index}`}><span className="provider-order-symbol">{value(order, 'symbol', 'instrument')}</span><span>{value(order, 'side', 'units')}</span><span>{value(order, 'type', 'order_type')}</span><span>{statusOf(order)}</span><code>{idOf(order)}</code>{canCancel(order) && <button onClick={() => void cancel(order)}>Cancel</button>}</div>)}</div> : <p className="provider-practice-note">No recent provider orders.</p>}</div>
-      <div className="provider-practice-orders"><strong>Provider positions</strong>{positions.length ? <div className="provider-order-list">{positions.slice(0, 16).map((position, index) => <div className="provider-position-row" key={`${value(position, 'asset_id', 'tradeID', 'coin')}-${index}`}><b>{value(position, 'symbol', 'instrument', 'coin')}</b><span>Qty {value(position, 'qty', 'units', 'walletBalance')}</span><span>Value {value(position, 'market_value', 'unrealizedPL', 'equity')}</span><span>P/L {value(position, 'unrealized_pl', 'unrealizedPL', 'unrealisedPnl')}</span></div>)}</div> : <p className="provider-practice-note">No open positions in the provider account.</p>}</div>
-    </> : <div className="provider-practice-unavailable">{provider === 'alpaca' ? 'Set ALPACA_PAPER_API_KEY and ALPACA_PAPER_API_SECRET on the server.' : 'Set OANDA_PRACTICE_TOKEN and OANDA_PRACTICE_ACCOUNT_ID on the server.'} Credentials remain on the server and the connector uses only the provider’s practice environment.</div>}
+      <div className="provider-practice-orders"><strong>Provider positions</strong>{positions.length ? <div className="provider-order-list">{positions.slice(0, 16).map((position, index) => <div className="provider-position-row" key={`${value(position, 'asset_id', 'tradeID', 'coin', 'conid')}-${index}`}><b>{value(position, 'symbol', 'instrument', 'coin', 'ticker', 'contractDesc')}</b><span>Qty {value(position, 'qty', 'units', 'walletBalance', 'position')}</span><span>Value {value(position, 'market_value', 'unrealizedPL', 'equity')}</span><span>P/L {value(position, 'unrealized_pl', 'unrealizedPL', 'unrealisedPnl')}</span></div>)}</div> : <p className="provider-practice-note">No open positions in the provider account.</p>}</div>
+    </> : <div className="provider-practice-unavailable">{provider === 'alpaca' ? 'Set ALPACA_PAPER_API_KEY and ALPACA_PAPER_API_SECRET on the server.' : provider === 'ibkr' ? 'Set IBKR_GATEWAY_URL (and optionally IBKR_ACCOUNT_ID) on the server, then run and authenticate the IBKR Client Portal gateway.' : 'Set OANDA_PRACTICE_TOKEN and OANDA_PRACTICE_ACCOUNT_ID on the server.'} Credentials remain on the server and the connector uses only the provider’s practice environment.</div>}
     {error && <p className="provider-practice-error">{error}</p>}{notice && <p className="provider-practice-notice">{notice}</p>}
   </section>
 }

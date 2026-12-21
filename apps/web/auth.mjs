@@ -1,6 +1,6 @@
 import * as oidc from 'openid-client'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { pool } from './db.mjs'
+import { getPool } from './db.mjs'
 
 const production = process.env.NODE_ENV === 'production'
 const sessionCookie = production ? '__Host-apex_session' : 'apex_session'
@@ -140,7 +140,7 @@ async function currentSession(request) {
   const cookies = readCookies(request)
   const token = cookies[sessionCookie]
   if (!token || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) return null
-  const result = await pool.query(
+  const result = await getPool().query(
     `SELECT s.id AS session_id, s.user_id, s.csrf_hash, u.email, u.status
        FROM apex.auth_sessions s
        JOIN apex.users u ON u.id = s.user_id
@@ -188,7 +188,7 @@ async function finishLogin(request, response, transaction) {
     throw Object.assign(new Error('The identity provider did not return a verified email address'), { statusCode: 403 })
   }
   const issuer = configuredIssuer()
-  const client = await pool.connect()
+  const client = await getPool().connect()
   const sessionToken = randomToken()
   const csrfToken = randomToken()
   try {
@@ -325,7 +325,7 @@ function settingsPatch(body) {
 async function updateRecord(session, request, table, fields) {
   const entries = Object.entries(fields)
   if (!entries.length) throw Object.assign(new Error('No changes supplied'), { statusCode: 400 })
-  const client = await pool.connect()
+  const client = await getPool().connect()
   try {
     await client.query('BEGIN')
     const assignments = entries.map(([column], index) => `${column} = $${index + 2}`).join(', ')
@@ -377,7 +377,7 @@ export function createAuthHandler() {
           nonce,
         })
         failureStage = 'saving the login transaction'
-        await pool.query(
+        await getPool().query(
           `INSERT INTO apex.auth_transactions (browser_token_hash, state_hash, nonce, pkce_verifier, expires_at)
            VALUES ($1, $2, $3, $4, now() + interval '5 minutes')`,
           [digest(browserToken), digest(state), nonce, verifier],
@@ -395,7 +395,7 @@ export function createAuthHandler() {
         const browserToken = readCookies(request)[`${sessionCookie}_tx`]
         const state = url.searchParams.get('state')
         if (!browserToken || !state) throw Object.assign(new Error('Invalid authentication response'), { statusCode: 400 })
-        const client = await pool.connect()
+        const client = await getPool().connect()
         let transaction
         try {
           await client.query('BEGIN')
@@ -431,11 +431,11 @@ export function createAuthHandler() {
       if (path === '/api/auth/session' && request.method === 'GET') {
         const session = await currentSession(request)
         if (!session) { send(response, 200, { authenticated: false }); return true }
-        await pool.query('UPDATE apex.auth_sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval \'5 minutes\'', [session.session_id])
+        await getPool().query('UPDATE apex.auth_sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval \'5 minutes\'', [session.session_id])
         const [profile, settings, roles] = await Promise.all([
-          pool.query('SELECT given_name, family_name, display_name, phone_e164, residence_country, tax_residence_country FROM apex.customer_profiles WHERE user_id = $1', [session.user_id]),
-          pool.query('SELECT locale, timezone, display_currency, marketing_email, security_alert_email, product_updates_email FROM apex.customer_settings WHERE user_id = $1', [session.user_id]),
-          pool.query('SELECT role FROM apex.user_roles WHERE user_id = $1 ORDER BY role', [session.user_id]),
+          getPool().query('SELECT given_name, family_name, display_name, phone_e164, residence_country, tax_residence_country FROM apex.customer_profiles WHERE user_id = $1', [session.user_id]),
+          getPool().query('SELECT locale, timezone, display_currency, marketing_email, security_alert_email, product_updates_email FROM apex.customer_settings WHERE user_id = $1', [session.user_id]),
+          getPool().query('SELECT role FROM apex.user_roles WHERE user_id = $1 ORDER BY role', [session.user_id]),
         ])
         send(response, 200, {
           authenticated: true,
@@ -463,7 +463,7 @@ export function createAuthHandler() {
         const session = await currentSession(request)
         if (!session) { send(response, 204, null); return true }
         requireCsrf(request, session)
-        await pool.query('UPDATE apex.auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [session.session_id])
+        await getPool().query('UPDATE apex.auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [session.session_id])
         send(response, 204, null, { 'Set-Cookie': [clearCookie(sessionCookie, true), clearCookie(csrfCookie, false)] })
         return true
       }
@@ -473,7 +473,7 @@ export function createAuthHandler() {
         if (!session) { send(response, 401, { error: 'authentication_required' }); return true }
         const table = path === '/api/profile' ? 'customer_profiles' : 'customer_settings'
         if (request.method === 'GET') {
-          const result = await pool.query(`SELECT * FROM apex.${table} WHERE user_id = $1`, [session.user_id])
+          const result = await getPool().query(`SELECT * FROM apex.${table} WHERE user_id = $1`, [session.user_id])
           if (!result.rowCount) { send(response, 404, { error: 'record_not_found' }); return true }
           send(response, 200, { data: result.rows[0] }); return true
         }

@@ -224,6 +224,16 @@ export interface FundLiquidityStatus {
   outstandingUnitsMicro: number
 }
 
+export interface ExternalFill {
+  provider: string
+  executionId: string
+  symbol: string
+  side: 'buy' | 'sell'
+  qty: number
+  price: number
+  ts?: number
+}
+
 export interface BrokerageOrder {
   id: string
   kind: 'brokerage-order'
@@ -2837,6 +2847,135 @@ export class ApexEngine {
     }
     this.brokerageOrders_.push(order)
     if (opts.idempotencyKey) this.orderByKey.set(opts.idempotencyKey, order)
+    return order
+  }
+
+  importExternalFill(
+    customerId: string,
+    fill: {
+      provider: string
+      executionId: string
+      symbol: string
+      side: 'buy' | 'sell'
+      qty: number
+      price: number
+      ts?: number
+    },
+  ): BrokerageOrder {
+    this.assertCustomer(customerId)
+    const provider = String(fill.provider ?? '').trim().toLowerCase()
+    const executionId = String(fill.executionId ?? '').trim()
+    if (!provider || provider.length > 32) throw new ApexError('INVALID_AMOUNT', 'fill provider is required')
+    if (!executionId || executionId.length > 128) throw new ApexError('INVALID_AMOUNT', 'fill execution id is required')
+    if (fill.side !== 'buy' && fill.side !== 'sell') throw new ApexError('INVALID_AMOUNT', 'fill side must be buy or sell')
+    if (!Number.isFinite(Number(fill.qty)) || Number(fill.qty) <= 0) throw new ApexError('INVALID_AMOUNT', 'fill quantity must be positive')
+    if (!Number.isFinite(Number(fill.price)) || Number(fill.price) <= 0) throw new ApexError('INVALID_AMOUNT', 'fill price must be positive')
+    const symbol = String(fill.symbol ?? '').trim().toUpperCase()
+    const security = SECURITIES.find((s) => (s.symbol ?? '').toUpperCase() === symbol && s.liquid)
+    if (!security) throw new ApexError('NOT_FOUND', `no tradable Apex security for provider symbol ${symbol || '(missing)'}`)
+    const idempotencyKey = `ext:${provider}:${executionId}`
+    const existing = this.orderByKey.get(idempotencyKey)
+    if (existing) return existing
+    const priceCents = Math.round(Number(fill.price) * 100)
+    if (priceCents <= 0) throw new ApexError('INVALID_AMOUNT', 'fill price must be positive')
+    const unitsMicro = Math.round(Number(fill.qty) * 1_000_000)
+    if (unitsMicro <= 0) throw new ApexError('INVALID_AMOUNT', 'fill quantity is too small')
+    const lots = this.brokerageLotList(customerId)
+    if (fill.side === 'buy') {
+      const costMinor = scaledValue(unitsMicro, priceCents)
+      const brokerageCash = this.ledger.balance(this.acc.brokerageCash(customerId))
+      if (costMinor > brokerageCash) {
+        throw new ApexError('INSUFFICIENT_FUNDS', `brokerage cash ${brokerageCash} is less than fill cost ${costMinor}`)
+      }
+      this.ledger.post({
+        description: `External fill buy ${security.name} (${provider})`,
+        lines: [
+          { accountId: this.acc.brokeragePositions(customerId), amountMinor: costMinor },
+          { accountId: this.acc.brokerageCash(customerId), amountMinor: -costMinor },
+        ],
+        idempotencyKey: `${idempotencyKey}:buy`,
+      })
+      const lot = lots.find((l) => l.securityId === security.id)
+      if (lot) {
+        lot.unitsMicro += unitsMicro
+        lot.costMinor += costMinor
+      } else {
+        lots.push({ securityId: security.id, unitsMicro, costMinor })
+      }
+      const order: BrokerageOrder = {
+        id: this.id('ord'),
+        kind: 'brokerage-order',
+        customerId,
+        side: 'buy',
+        securityId: security.id,
+        amountMinor: costMinor,
+        unitsMicro,
+        status: 'filled',
+        idempotencyKey,
+        createdAt: fill.ts ?? Date.now(),
+      }
+      this.brokerageOrders_.push(order)
+      this.orderByKey.set(idempotencyKey, order)
+      return order
+    }
+    const heldUnits = lots
+      .filter((l) => l.securityId === security.id && l.unitsMicro > 0)
+      .reduce((s, l) => s + l.unitsMicro, 0)
+    if (heldUnits <= 0) throw new ApexError('NOT_FOUND', `no Apex brokerage position in ${security.name}`)
+    if (unitsMicro > heldUnits) {
+      throw new ApexError('INSUFFICIENT_FUNDS', `Apex position ${security.name} ${heldUnits} micro is less than sell fill ${unitsMicro} micro`)
+    }
+    let remaining = unitsMicro
+    let proceeds = 0
+    let lotIndex = 0
+    for (const lot of lots) {
+      if (remaining <= 0) break
+      if (lot.securityId !== security.id || lot.unitsMicro <= 0) {
+        lotIndex += 1
+        continue
+      }
+      const lotSell = Math.min(lot.unitsMicro, remaining)
+      const lotProceeds = scaledValue(lotSell, priceCents)
+      const lotCost = Math.round((lot.costMinor * lotSell) / lot.unitsMicro)
+      const realized = lotProceeds - lotCost
+      this.ledger.post({
+        description: `External fill sell ${security.name} (${provider})`,
+        lines: [
+          { accountId: this.acc.brokerageUnsettled(customerId), amountMinor: lotProceeds },
+          { accountId: this.acc.brokeragePositions(customerId), amountMinor: -lotCost },
+          { accountId: this.acc.brokerageRealized(customerId), amountMinor: -realized },
+        ],
+        idempotencyKey: `${idempotencyKey}:sell:${lotIndex}`,
+      })
+      lot.unitsMicro -= lotSell
+      lot.costMinor -= lotCost
+      proceeds += lotProceeds
+      remaining -= lotSell
+      lotIndex += 1
+    }
+    for (const lot of lots) {
+      if (lot.securityId === security.id && lot.unitsMicro === 0) lot.costMinor = 0
+    }
+    this.brokerageSettlements_.push({
+      id: this.id('bst'),
+      customerId,
+      amountMinor: proceeds,
+      settleStep: this.market.currentStep() + 1,
+    })
+    const order: BrokerageOrder = {
+      id: this.id('ord'),
+      kind: 'brokerage-order',
+      customerId,
+      side: 'sell',
+      securityId: security.id,
+      amountMinor: proceeds,
+      unitsMicro,
+      status: 'filled',
+      idempotencyKey,
+      createdAt: fill.ts ?? Date.now(),
+    }
+    this.brokerageOrders_.push(order)
+    this.orderByKey.set(idempotencyKey, order)
     return order
   }
 

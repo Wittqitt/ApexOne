@@ -4,9 +4,10 @@ import { createServer } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAuthHandler } from './auth.mjs'
-import { pool } from './db.mjs'
+import { getPool } from './db.mjs'
 import { createMarketDataHandler } from './marketdata.mjs'
 import { createPaperProviderHandler } from './paper-providers.mjs'
+import { createOpenRatesHandler } from './openrates.mjs'
 
 const appDir = fileURLToPath(new URL('.', import.meta.url))
 const webRoot = resolve(appDir, 'dist')
@@ -15,6 +16,7 @@ const symbols = ['AAPL', 'MSFT', 'NVDA', 'SPY', 'QQQ', 'IEF', 'TLT']
 const auth = createAuthHandler()
 const marketData = createMarketDataHandler({ symbols })
 const paperProviders = createPaperProviderHandler()
+const fxRates = createOpenRatesHandler()
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -35,7 +37,7 @@ try {
 }
 
 if (process.env.NODE_ENV === 'production') {
-  await pool.query('SELECT code FROM apex.jurisdictions LIMIT 1')
+  await getPool().query('SELECT code FROM apex.jurisdictions LIMIT 1')
 }
 
 const server = createServer(async (request, response) => {
@@ -57,6 +59,11 @@ const server = createServer(async (request, response) => {
 
   if (request.url?.startsWith('/api/marketdata/')) {
     await marketData(request, response)
+    return
+  }
+
+  if (request.url?.startsWith('/api/fxrates/')) {
+    await fxRates(request, response)
     return
   }
 

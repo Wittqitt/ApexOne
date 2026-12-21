@@ -1,11 +1,138 @@
 import React, { useEffect, useState } from 'react'
 import { SECURITIES } from '@apex/config'
+import type { ExternalFill } from '@apex/financial-core'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
 import ProviderPracticePanel from '../components/ProviderPracticePanel.js'
 
 function fmtPrice(priceCents: number): string {
   return `$${(priceCents / 100).toFixed(2)}`
+}
+
+type NormalizedFill = {
+  executionId: string
+  symbol: string
+  side: 'buy' | 'sell'
+  qty: number
+  price: number
+  ts?: number
+}
+
+function ProviderFillsCard() {
+  const { engine, customerId, bump } = useStore()
+  const [provider, setProvider] = useState('alpaca')
+  const [fills, setFills] = useState<NormalizedFill[]>([])
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const sync = async () => {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch(`/api/trading/fills?provider=${provider}`)
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Fill sync failed')
+      setFills(data.fills ?? [])
+      setNotice(`${(data.fills ?? []).length} provider fill(s) loaded from ${provider}.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Fill sync failed — the Apex dev server provides /api/trading')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const importFills = () => {
+    let imported = 0
+    let skipped = 0
+    const problems: string[] = []
+    for (const fill of fills) {
+      try {
+        engine.importExternalFill(customerId, {
+          provider,
+          executionId: fill.executionId,
+          symbol: fill.symbol,
+          side: fill.side,
+          qty: fill.qty,
+          price: fill.price,
+          ts: fill.ts,
+        } satisfies ExternalFill)
+        imported += 1
+      } catch (e) {
+        skipped += 1
+        if (problems.length < 3) problems.push(e instanceof Error ? e.message : String(e))
+      }
+    }
+    bump()
+    setNotice(`${imported} fill(s) posted to your Apex ledger · ${skipped} skipped.${problems.length > 0 ? ` First issue: ${problems[0]}` : ''}`)
+  }
+
+  const mappable = fills.filter((f) => SECURITIES.some((s) => (s.symbol ?? '').toUpperCase() === f.symbol.toUpperCase() && s.liquid))
+
+  return (
+    <Card
+      title="Provider fills"
+      subtitle="Pull executed fills from the paper provider and post them into your Apex ledger (idempotent)"
+    >
+      <div className="btn-row">
+        <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+          <option value="alpaca">Alpaca Paper</option>
+          <option value="ibkr">IBKR Paper</option>
+          <option value="bybit">Bybit Demo</option>
+        </select>
+        <Button variant="ghost" disabled={busy} onClick={() => void sync()}>
+          {busy ? 'Syncing…' : 'Sync fills'}
+        </Button>
+        <Button disabled={mappable.length === 0} onClick={importFills}>
+          Import {mappable.length} fill{mappable.length === 1 ? '' : 's'} to ledger
+        </Button>
+      </div>
+      <ErrorText>{error}</ErrorText>
+      {notice && <p className="muted small">{notice}</p>}
+      {fills.length === 0 ? (
+        <p className="muted small">
+          No fills loaded. Sync reads executed fills only — open orders are ignored. Requires provider
+          credentials on the server (see PAPER_PROVIDER_SETUP.md).
+        </p>
+      ) : (
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Side</th>
+              <th className="right">Qty</th>
+              <th className="right">Fill price</th>
+              <th>Executed</th>
+              <th>Apex mapping</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fills.slice(0, 25).map((f) => {
+              const security = SECURITIES.find((s) => (s.symbol ?? '').toUpperCase() === f.symbol.toUpperCase())
+              return (
+                <tr key={f.executionId}>
+                  <td><b>{f.symbol}</b></td>
+                  <td>
+                    <span className={`chip ${f.side === 'buy' ? 'chip-cash' : 'chip-fee'}`}>{f.side}</span>
+                  </td>
+                  <td className="right">{f.qty}</td>
+                  <td className="right">${f.price.toFixed(2)}</td>
+                  <td className="muted small">{f.ts ? new Date(f.ts).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                  <td className="muted small">{security?.liquid ? security.name : 'no tradable Apex instrument'}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      )}
+      <p className="muted small">
+        Fills post at the provider fill price with T+1 settlement on sells, and are idempotent by
+        provider execution ID — re-importing never double-counts. Crypto fills without an Apex
+        equity mapping are shown but skipped.
+      </p>
+    </Card>
+  )
 }
 
 type LiveQuote = { symbol: string; priceMinor: number; currency: 'USD'; marketTime: number; fetchedAt: number; provider: string }
@@ -104,6 +231,7 @@ export default function Brokerage() {
   return (
     <div className="page">
       <ProviderPracticePanel provider="alpaca" assetClass="equity" instruments={instruments.map((security) => ({ value: security.symbol!, label: `${security.symbol} · ${security.name}` }))} />
+      <ProviderFillsCard />
       <div className="stat-grid">
         <Stat label="Brokerage cash" value={fmt(balance)} sub="settled funds" />
         <Stat label="Unsettled proceeds" value={fmt(valuation.unsettledMinor)} sub="sale proceeds settling T+1" />

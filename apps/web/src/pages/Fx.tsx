@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import type { CurrencyPairDef } from '@apex/config'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
@@ -6,6 +6,60 @@ import ProviderPracticePanel from '../components/ProviderPracticePanel.js'
 
 function fmtPriceMilli(milli: number, places = 4): string {
   return `$${(milli / 1000).toFixed(places)}`
+}
+
+type ReferenceRates = { base: string; date: string; rates: Record<string, number> }
+
+function ReferenceRatesCard() {
+  const [rates, setRates] = useState<ReferenceRates | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      try {
+        const response = await fetch('/api/fxrates/latest?base=USD&symbols=EUR,GBP,JPY,CHF,AUD,CAD,NZD')
+        const data = await response.json()
+        if (!active) return
+        if (!response.ok) throw new Error(data.message || 'Reference rates unavailable')
+        setRates(data)
+        setError('')
+      } catch (e) {
+        if (active) setError(e instanceof Error ? e.message : 'Reference rates unavailable — the Apex dev server provides /api/fxrates')
+      }
+    }
+    void load()
+    const timer = window.setInterval(load, 5 * 60_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [])
+
+  return (
+    <Card
+      title="Reference rates (ECB)"
+      subtitle="Daily mid-market rates via OpenRates · display and conversion only, not executable pricing"
+    >
+      {error && <p className="muted small">{error}</p>}
+      {rates && (
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Currency</th>
+              <th className="right">Per 1 USD</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(rates.rates).sort(([a], [b]) => a.localeCompare(b)).map(([code, rate]) => (
+              <tr key={code}>
+                <td><b>{code}</b></td>
+                <td className="right">{rate.toFixed(4)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rates && <p className="muted small">European Central Bank reference rates as of {rates.date}. Free and keyless — used for statement conversion and display; trading prices come from the execution venue.</p>}
+    </Card>
+  )
 }
 
 export default function Fx() {
@@ -50,7 +104,8 @@ export default function Fx() {
 
   return (
     <div className="page">
-      <ProviderPracticePanel provider="oanda" instruments={pairs.map((pair) => ({ value: `${pair.base}_${pair.quote}`, label: pair.name }))} />
+      <ProviderPracticePanel provider="ibkr" instruments={pairs.map((pair) => ({ value: `${pair.base}${pair.quote}`, label: pair.name }))} />
+      <ReferenceRatesCard />
       <div className="stat-grid">
         <Stat label="FX cash" value={fmt(valuation.cashMinor)} sub="free margin" />
         <Stat label="Margin used" value={fmt(valuation.marginUsedMinor)} sub={`${positions.length} open position${positions.length === 1 ? '' : 's'}`} />
