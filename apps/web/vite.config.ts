@@ -51,6 +51,15 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     plugins,
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            charts: ['lightweight-charts'],
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       strictPort: true,
