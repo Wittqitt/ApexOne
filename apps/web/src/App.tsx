@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { StoreProvider, useStore } from './store.js'
-import { fmt, cls, Button } from './ui.js'
+import { fmt, cls } from './ui.js'
 import Overview from './pages/Overview.js'
 import Cash from './pages/Cash.js'
 import Portfolios from './pages/Portfolios.js'
@@ -93,8 +93,7 @@ function Shell() {
 }
 
 function AuthGate() {
-  const { status, ready, authUser, signOut } = useStore()
-  if (authUser) return <main className="auth-stage"><section className="auth-card"><div className="auth-brand"><span className="home-brand-mark">A</span><span className="eyebrow">APEX ONE ACCOUNT</span></div><h1>You're signed in.</h1><p className="auth-intro">{authUser.email}</p><p className="auth-intro">Your identity is verified. Apex customer account data must be provisioned before financial account views are available.</p><Button variant="ghost" onClick={signOut}>Sign out</Button></section></main>
+  const { status, ready } = useStore()
   if (!ready && status === 'home') return <Home />
   if (!ready) return <div className="market-data-loading" role="status"><span className="loading-mark">A</span><b>Connecting to Apex One</b><span>Your workspace will appear as soon as local state is ready.</span></div>
   if (status === 'active') return <Shell />

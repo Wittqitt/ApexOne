@@ -63,7 +63,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false)
   const [syncStatus, setSyncStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting')
   const remoteSnapshot = useRef<string | null>(null)
+  const provisionedFor = useRef<string | null>(null)
   const status = statusFor(instance.engine, customerId)
+
+  useEffect(() => {
+    if (!authUser) return
+    const email = authUser.email.trim().toLowerCase()
+    const existing = instance.engine.allCustomers().find((c) => c.email.toLowerCase() === email)
+    if (existing) {
+      provisionedFor.current = email
+      setCustomerId(existing.id)
+      return
+    }
+    if (provisionedFor.current === email) return
+    provisionedFor.current = email
+    const name = authUser.email
+      .split('@')[0]
+      .split(/[._-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ') || 'Apex Customer'
+    const created = instance.engine.registerCustomer(name, authUser.email)
+    setCustomerId(created.id)
+    setVersion((v) => v + 1)
+  }, [authUser, instance])
 
   useEffect(() => {
     let active = true

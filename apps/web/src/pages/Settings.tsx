@@ -4,7 +4,7 @@ import { useStore } from '../store.js'
 import { Card, Button, Disclaimer, ErrorText } from '../ui.js'
 
 export default function Settings() {
-  const { engine, customerId, reset, bump, signOut } = useStore()
+  const { engine, customerId, reset, bump, signOut, authUser } = useStore()
   const customer = engine.customer(customerId)
   const currentPlan = engine.membershipPlan(customerId)
   const plans = engine.membershipPlans()
@@ -90,6 +90,13 @@ export default function Settings() {
           moving money in the ledger.
         </p>
       </Card>
+
+      {authUser && (
+        <Card title="Secure session" subtitle="Signed in through the Apex One identity provider">
+          <p className="muted">{authUser.email}</p>
+          <Button variant="ghost" onClick={signOut}>Sign out of secure session</Button>
+        </Card>
+      )}
 
       <Card title="Demo data">
         <p className="muted">
