@@ -13,4 +13,14 @@ This browser prototype is not an account onboarding or identity-verification ser
 | Session customer ID | Authentication | `sessionStorage` key `apex-web-session-v1` | Cleared when the browser tab session ends or the user signs out. |
 | Finnhub API key | Secret | Server environment variable `FINNHUB_API_KEY` | Never sent to the browser. Configure and rotate it through the server's secret manager or local ignored `.env.local` file. |
 
-The customer and financial state is mirrored in browser storage and synchronized through an in-memory local development API. The API is unauthenticated and is only suitable for fictional demo data on a local developer machine. A production release needs a server-backed identity and account service, encrypted storage with managed keys, access controls, audit history, a retention/deletion process and a shared customer database for the web and operations apps.
+The customer and financial state is mirrored in browser storage and synchronized through the local development API. When `DATABASE_URL` is configured, the API also persists every state revision to PostgreSQL (`apex.engine_snapshots`, migration `0002_engine_snapshots.sql`) and restores the latest snapshot on startup, so restarting the dev server or clearing browser storage no longer loses the workspace. Without a database it degrades to the previous in-memory behavior. The API itself remains unauthenticated and is only suitable for fictional demo data on a local developer machine. A production release needs a server-backed identity and account service, encrypted storage with managed keys, access controls, audit history, a retention/deletion process and a shared customer database for the web and operations apps.
+
+What lives where once secure sign-in is configured:
+
+| Data | Storage | Durable? |
+|---|---|---|
+| Identity provider accounts, users, sessions, roles, audit events | PostgreSQL (`apex.users`, `apex.auth_sessions`, `apex.audit_events`, …) | Yes |
+| Customer/financial workspace state (accounts, positions, orders, applications, notifications) | Browser `localStorage` + dev-server API with write-through to `apex.engine_snapshots` | Yes, when `DATABASE_URL` is set |
+| Provider credentials | Server environment only | Yes |
+
+Secure sign-in and the prototype workspace are linked by email: a verified identity-provider session selects (or provisions) the matching customer record in the workspace state. Signing in with a different provider email creates a separate account; the previous account remains in the same state snapshot and is reachable from that email's practice sign-in.

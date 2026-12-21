@@ -3,6 +3,36 @@ const clients = new Set()
 let stateJson = null
 let revision = 0
 let heartbeat
+let persistence
+
+async function hydrateFromDatabase() {
+  if (!process.env.DATABASE_URL) return
+  try {
+    const { getPool } = await import('./db.mjs')
+    const pool = getPool()
+    const result = await pool.query('SELECT state, revision FROM apex.engine_snapshots WHERE id = 1')
+    if (result.rowCount && !stateJson) {
+      stateJson = JSON.stringify(result.rows[0].state)
+      revision = Number(result.rows[0].revision) || 0
+      console.log(`[state] restored engine snapshot (revision ${revision}) from database`)
+    }
+    persistence = pool
+  } catch (error) {
+    console.error(`[state] database persistence unavailable: ${error.message}`)
+  }
+}
+
+function persistToDatabase(nextJson, nextRevision) {
+  if (!persistence) return
+  persistence
+    .query(
+      `INSERT INTO apex.engine_snapshots (id, state, revision, updated_at)
+       VALUES (1, $1::jsonb, $2, now())
+       ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, revision = EXCLUDED.revision, updated_at = now()`,
+      [nextJson, nextRevision],
+    )
+    .catch((error) => console.error(`[state] snapshot write failed: ${error.message}`))
+}
 
 function respond(response, status, body) {
   response.statusCode = status
@@ -68,7 +98,9 @@ function openEvents(request, response) {
 }
 
 export function createSharedStateHandler() {
+  const hydrated = hydrateFromDatabase()
   return async function sharedStateHandler(request, response) {
+    await hydrated
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
     if (pathname === '/api/state/events') {
       if (request.method !== 'GET') {
@@ -107,6 +139,7 @@ export function createSharedStateHandler() {
         stateJson = nextJson
         revision += 1
         broadcastState(nextState)
+        persistToDatabase(nextJson, revision)
       }
       respond(response, 200, { state: nextState, revision })
     } catch (error) {
