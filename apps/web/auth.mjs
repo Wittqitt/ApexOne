@@ -248,8 +248,8 @@ async function finishLogin(request, response, transaction) {
     )
     await client.query(
       `INSERT INTO apex.audit_events (actor_user_id, actor_type, action, resource_type, resource_id, request_id, source_ip_hash)
-       VALUES ($1, 'customer', 'authentication.succeeded', 'user', $1::text, $2, $3)`,
-      [user.id, request.headers['x-request-id'] ?? null, clientIpHash(request)],
+       VALUES ($1, 'customer', 'authentication.succeeded', 'user', $2, $3, $4)`,
+      [user.id, String(user.id), request.headers['x-request-id'] ?? null, clientIpHash(request)],
     )
     await client.query('COMMIT')
   } catch (error) {
@@ -337,8 +337,8 @@ async function updateRecord(session, request, table, fields) {
     if (!result.rowCount) throw Object.assign(new Error('Profile record not found'), { statusCode: 404 })
     await client.query(
       `INSERT INTO apex.audit_events (actor_user_id, actor_type, action, resource_type, resource_id, detail)
-       VALUES ($1, 'customer', $2, $3, $1::text, $4::jsonb)`,
-      [session.user_id, `${table}.updated`, table, JSON.stringify({ fields: entries.map(([key]) => key) })],
+       VALUES ($1, 'customer', $2, $3, $4, $5::jsonb)`,
+      [session.user_id, `${table}.updated`, table, String(session.user_id), JSON.stringify({ fields: entries.map(([key]) => key) })],
     )
     await client.query('COMMIT')
     return result.rows[0]
