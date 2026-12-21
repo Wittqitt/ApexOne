@@ -1,34 +1,58 @@
-# Apex One — All-in-One Investing (Prototype)
+# Apex One
 
-One account, three pillars, modeled on the products discussed:
+**An all-in-one investment, trading and wealth-management platform.**
 
-- **Endowment Fund** (Ivy Invest-style): one fund across 8 asset classes incl. private markets, $1,000 minimum
-- **Brokerage & Retirement** (Fidelity-style): self-directed stocks/ETFs, IRAs, 401(k) rollovers
-- **Forex** (tastyfx-style): spot FX with leverage (capped 30:1), live simulated prices
+> Apex One helps people build, manage and grow wealth through professionally managed
+> investment portfolios, self-directed investing, active trading and intelligent
+> financial management — all from one account.
 
-> Prototype: all data is mocked client-side. No real money, orders, or KYC.
-> See [docs/SPEC.md](docs/SPEC.md) for the full product spec, architecture, and regulatory notes.
+## v2 monorepo (current)
 
-## Run it
+Modular platform per the product specification (`documentation/product/APEX_ONE_SPEC.md`):
+
+```text
+packages/
+  types/             shared domain types
+  config/            package definitions, securities, funds, jurisdictions
+  financial-core/    ledger, cash engine, managed accounts, funds, market sim
+apps/
+  web/               customer application (React + Vite + TypeScript)
+documentation/
+  product/           product specification reference
+```
+
+### Run
 
 ```bash
-cd app
 npm install
-npm run dev      # http://localhost:5173
+npm run test        # financial core test suite (Vitest)
+npm run typecheck   # strict TypeScript across the monorepo
+npm run dev         # customer app at http://localhost:5173
+npm run build       # production build of apps/web
 ```
 
-Production build: `npm run build` (outputs to `app/dist`).
+### Milestone 1 — Apex Financial Hub + Apex Managed
 
-## Structure
+Implemented and tested:
 
-```
-docs/SPEC.md        product spec & architecture
-app/
-  src/
-    App.jsx         shell + routing
-    store.jsx       state (Context + reducer, localStorage persistence)
-    data.js         seeded mock market data
-    utils.js        formatting, FX pip math
-    components/ui.jsx  cards, stats, donut/line charts, modal, tabs
-    pages/          Dashboard, Fund, Trade (stocks+FX), Retirement, Transfers
-```
+- **Double-entry ledger** — integer minor units, immutable posted entries, reversals,
+  idempotency keys; the single source of truth for all balances.
+- **Apex Cash** — deposits with pending → settled lifecycle, withdrawals with
+  reserve → complete, available/pending/reserved states, failed-operation reversals.
+- **Apex Managed** — five config-driven packages (Preserve, Balanced, Growth, Income,
+  Institutional) with minimums and fee schedules; one individual managed portfolio per
+  customer per package; mandate execution into holdings; mark-to-market valuation with
+  daily vs. quarterly (private) sleeves; liquidity-aware redemption into Apex Cash.
+- **Funds** — optional Apex Endowment Fund subscription/redemption, kept separate from
+  managed accounts.
+- **Customer app** — Overview, Apex Cash, Managed Portfolios, Funds, Activity, Settings;
+  stubs for Wealth, Distributions, Brokerage, Forex, Retirement and Reports per roadmap.
+
+Acceptance scenarios from the specification run in
+`packages/financial-core/test/scenarios.test.ts`.
+
+## Legacy v1 prototype (reference only)
+
+The original single-fund prototype from the first iteration is kept in `app/` and
+`docs/SPEC.md` for reference. It is superseded by the v2 monorepo and will be removed
+once the v2 app reaches feature parity.

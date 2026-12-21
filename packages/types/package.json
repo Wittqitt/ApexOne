@@ -1,0 +1,8 @@
+{
+  "name": "@apex/types",
+  "private": true,
+  "version": "2.0.0-alpha.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}
