@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { PACKAGES } from '@apex/config'
 import { Donut } from '../charts.js'
-import { Button } from '../ui.js'
+import { Button, Field, ErrorText } from '../ui.js'
+import { useStore } from '../store.js'
 import { OnboardingWizard } from './Onboarding.js'
 
 type HomeMode = 'home' | 'signin' | 'apply'
@@ -146,7 +147,53 @@ function Landing({ onSignIn, onApply }: { onSignIn: () => void; onApply: () => v
 }
 
 function SignIn({ onBack, onApply }: { onBack: () => void; onApply: () => void }) {
-  return <main className="auth-stage"><button className="auth-back" onClick={onBack}>← <span>Back to Apex One</span></button><section className="auth-card"><div className="auth-brand"><span className="home-brand-mark">A</span><span className="eyebrow">WELCOME BACK</span></div><h1>Sign in to your account.</h1><p className="auth-intro">Continue securely with Apex One sign-in.</p><Button type="button" onClick={() => window.location.assign('/api/auth/login')}>Continue with secure sign-in <span aria-hidden="true">↗</span></Button><p className="auth-switch">New to Apex One? <button onClick={onApply}>Explore account opening</button></p></section><p className="auth-disclosure">Authentication is handled securely by our identity provider.</p></main>
+  const { signIn } = useStore()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [totp, setTotp] = useState('')
+  const [needsTotp, setNeedsTotp] = useState(false)
+  const [error, setError] = useState('')
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault()
+    try {
+      setError('')
+      signIn(email, password, totp || undefined)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      if (/6-digit code/i.test(message)) setNeedsTotp(true)
+      setError(message)
+    }
+  }
+  return (
+    <main className="auth-stage">
+      <button className="auth-back" onClick={onBack}>← <span>Back to Apex One</span></button>
+      <section className="auth-card">
+        <div className="auth-brand"><span className="home-brand-mark">A</span><span className="eyebrow">WELCOME BACK</span></div>
+        <h1>Sign in to your account.</h1>
+        <p className="auth-intro">Sign in with your Apex One practice credentials.</p>
+        <form onSubmit={submit} className="goal-form">
+          <Field label="Email">
+            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="avery@example.com" />
+          </Field>
+          <Field label="Password">
+            <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          {needsTotp && (
+            <Field label="6-digit code">
+              <input inputMode="numeric" maxLength={6} value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))} />
+            </Field>
+          )}
+          <Button type="submit">Sign in</Button>
+        </form>
+        <ErrorText>{error}</ErrorText>
+        <p className="muted small">Demo account: avery@example.com · demo1234. Applications approved by Apex Control can sign in here too.</p>
+        <div className="auth-divider"><span>or</span></div>
+        <Button type="button" variant="ghost" onClick={() => window.location.assign('/api/auth/login')}>Continue with secure sign-in <span aria-hidden="true">↗</span></Button>
+        <p className="auth-switch">New to Apex One? <button onClick={onApply}>Explore account opening</button></p>
+      </section>
+      <p className="auth-disclosure">Practice sign-in runs on local prototype state. Secure single-sign-on requires the server identity provider and database to be configured.</p>
+    </main>
+  )
 }
 
 export default function Home() {

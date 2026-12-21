@@ -618,3 +618,20 @@ hr.rule { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
 .price-chart {
   width: 100%;
 }
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}

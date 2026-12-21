@@ -10,3 +10,18 @@ The web Vite server is the local prototype's shared state service. The admin Vit
 The admin screen shows a warning when the shared API is offline. The customer app must be running for admin changes to reach the browser store. State is held in the web Vite process and mirrored to browser storage for this demo; restarting both apps restores from the customer app's browser storage when available.
 
 This is a same-browser prototype workflow. It does not synchronize across devices or users and does not replace a server-backed customer database, authenticated admin access or a real KYC provider.
+
+## Sign-in paths
+
+The Home page sign-in card offers two paths:
+
+1. **Practice sign-in (default, no setup).** Email + password against the local prototype engine. The seeded demo account is `avery@example.com` / `demo1234`; any application you approve in Apex Control can sign in here too (6-digit code field appears only if two-factor is enabled on the account, and in simulation any 6 digits are accepted).
+2. **Secure sign-in (`Continue with secure sign-in`).** Redirects to `/api/auth/login`, a real OpenID Connect service. Without configuration it returns `502 {"error":"request_failed","message":"Authentication service is unavailable"}` — that JSON in the browser means the identity stack is not set up, not that the app is broken.
+
+To enable the secure path, set all of the following in the server environment (see `apps/web/.env.example`):
+
+- `DATABASE_URL` — PostgreSQL, then run migrations: `npm run db:migrate -w apps/web`.
+- `ISSUER_BASE_URL` (or `OIDC_ISSUER_URL`), `CLIENT_ID` (or `OIDC_CLIENT_ID`), `CLIENT_SECRET` (or `OIDC_CLIENT_SECRET`) — any OpenID Connect provider works, for example a free Auth0 tenant. The callback URL to register is `<origin>/api/auth/callback`.
+- `APP_ORIGIN` (or `BASE_URL`) — the app origin, e.g. `http://localhost:5173`; must be HTTPS in production.
+
+The session handler also persists sessions, users and roles in that database, so the secure path stays unavailable until both the database and the identity provider are configured. This split is intentional: the prototype remains usable locally while the production-grade identity stack is being connected.
