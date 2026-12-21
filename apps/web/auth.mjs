@@ -493,10 +493,17 @@ export function createAuthHandler() {
     } catch (error) {
       const code = typeof error?.code === 'string' ? error.code : 'no-code'
       const kind = typeof error?.name === 'string' ? error.name : 'Error'
-      const safeMessage = typeof error?.message === 'string'
-        ? error.message.replace(/postgres(?:ql)?:\/\/\S+/gi, '[database-url]').replace(/(password|secret|token)\s*[:=]\s*\S+/gi, '$1=[redacted]').slice(0, 180)
-        : 'no-message'
-      console.error(`[auth] ${request.method} ${path} failed during ${failureStage} (${kind}; ${code}; ${safeMessage})`)
+      const redact = (value) => String(value)
+        .replace(/postgres(?:ql)?:\/\/\S+/gi, '[database-url]')
+        .replace(/(password|secret|token)\s*[:=]\s*\S+/gi, '$1=[redacted]')
+        .slice(0, 180)
+      const oauthError = typeof error?.error === 'string' ? error.error : error?.data?.error
+      const oauthDescription = typeof error?.error_description === 'string'
+        ? error.error_description
+        : error?.data?.error_description ?? error?.cause?.error_description
+      const oauthDetail = oauthError ? `; oauth=${oauthError}${oauthDescription ? `: ${redact(oauthDescription)}` : ''}` : ''
+      const safeMessage = typeof error?.message === 'string' ? redact(error.message) : 'no-message'
+      console.error(`[auth] ${request.method} ${path} failed during ${failureStage} (${kind}; ${code}${oauthDetail}; ${safeMessage})`)
       send(response, error.statusCode ?? 502, { error: 'request_failed', message: error.statusCode ? error.message : 'Authentication service is unavailable' })
     }
     return true
