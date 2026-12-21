@@ -1051,6 +1051,10 @@ export class ApexEngine {
     return this.market.priceCents(securityId)
   }
 
+  priceCentsAt(securityId: string, stepOffset = 0): number {
+    return Math.round(this.market.price(securityId, stepOffset) * 100)
+  }
+
   marketStep(): number {
     return this.market.currentStep()
   }
@@ -3262,6 +3266,10 @@ export class ApexEngine {
 
   fxPriceMilli(pairId: string): number {
     return this.market.fxPriceMilli(pairId)
+  }
+
+  fxPriceAt(pairId: string, stepOffset = 0): number {
+    return this.market.fxPrice(pairId, stepOffset)
   }
 
   private fxLeverage(customerId: string, pair: CurrencyPairDef): number {

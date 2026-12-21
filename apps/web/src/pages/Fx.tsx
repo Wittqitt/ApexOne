@@ -3,6 +3,8 @@ import type { CurrencyPairDef } from '@apex/config'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
 import ProviderPracticePanel from '../components/ProviderPracticePanel.js'
+import { PriceChart } from '../components/PriceChart.js'
+import { simulatorPairCandles } from '../candles.js'
 
 function fmtPriceMilli(milli: number, places = 4): string {
   return `$${(milli / 1000).toFixed(places)}`
@@ -62,6 +64,28 @@ function ReferenceRatesCard() {
   )
 }
 
+function FxChartCard({ pairId, onSelect, pairs }: { pairId: string; onSelect: (id: string) => void; pairs: CurrencyPairDef[] }) {
+  const { engine } = useStore()
+  const candles = simulatorPairCandles(engine, pairId)
+  const selected = pairs.find((p) => p.id === pairId)
+  return (
+    <Card
+      title="Price chart"
+      subtitle="Practice candles from the Apex market simulator · TradingView Lightweight Charts"
+      right={
+        <select value={pairId} onChange={(e) => onSelect(e.target.value)} aria-label="Chart pair">
+          {pairs.map((p) => (
+            <option key={p.id} value={p.id}>{p.base}/{p.quote}</option>
+          ))}
+        </select>
+      }
+    >
+      <PriceChart candles={candles} label={`${selected?.name ?? pairId} practice candles`} />
+      <p className="muted small">Simulator bars, one step per candle. This selection drives the trading ticket. ECB reference rates above are display-only and never used as tradable prices.</p>
+    </Card>
+  )
+}
+
 export default function Fx() {
   const { engine, customerId, bump } = useStore()
   const [error, setError] = useState('')
@@ -105,6 +129,7 @@ export default function Fx() {
   return (
     <div className="page">
       <ProviderPracticePanel provider="ibkr" instruments={pairs.map((pair) => ({ value: `${pair.base}${pair.quote}`, label: pair.name }))} />
+      <FxChartCard pairId={pairId} onSelect={setPairId} pairs={pairs} />
       <ReferenceRatesCard />
       <div className="stat-grid">
         <Stat label="FX cash" value={fmt(valuation.cashMinor)} sub="free margin" />

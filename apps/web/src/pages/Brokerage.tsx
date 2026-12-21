@@ -4,6 +4,8 @@ import type { ExternalFill } from '@apex/financial-core'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
 import ProviderPracticePanel from '../components/ProviderPracticePanel.js'
+import { PriceChart, type ChartCandle } from '../components/PriceChart.js'
+import { simulatorSecurityCandles } from '../candles.js'
 
 function fmtPrice(priceCents: number): string {
   return `$${(priceCents / 100).toFixed(2)}`
@@ -138,6 +140,61 @@ function ProviderFillsCard() {
 type LiveQuote = { symbol: string; priceMinor: number; currency: 'USD'; marketTime: number; fetchedAt: number; provider: string }
 type QuoteState = { status: 'live' | 'unavailable'; quote?: LiveQuote; error?: string }
 
+function BrokerageChartCard({ securityId, onSelect }: { securityId: string; onSelect: (id: string) => void }) {
+  const { engine } = useStore()
+  const [candles, setCandles] = useState<ChartCandle[]>([])
+  const [source, setSource] = useState<'provider' | 'practice'>('practice')
+  const [note, setNote] = useState('')
+  const security = SECURITIES.find((s) => s.id === securityId)
+
+  useEffect(() => {
+    let active = true
+    const symbol = security?.symbol
+    if (!symbol) return
+    const load = async () => {
+      try {
+        const response = await fetch(`/api/marketdata/candles?symbol=${encodeURIComponent(symbol)}&resolution=D&count=120`)
+        const payload = await response.json()
+        if (!active) return
+        if (response.ok && Array.isArray(payload.candles) && payload.candles.length > 0) {
+          setCandles(payload.candles)
+          setSource('provider')
+          setNote(`Daily candles from ${payload.provider}. Exchange data entitlements must be confirmed before public production use.`)
+          return
+        }
+        setNote(payload?.message ?? 'Provider candles unavailable.')
+      } catch {
+        if (active) setNote('')
+      }
+      if (active) {
+        setCandles(simulatorSecurityCandles(engine, securityId))
+        setSource('practice')
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [engine, securityId, security?.symbol])
+
+  return (
+    <Card
+      title="Price chart"
+      subtitle={source === 'provider' ? 'Provider daily candles · TradingView Lightweight Charts' : 'Practice candles from the Apex market simulator'}
+      right={
+        <select value={securityId} onChange={(e) => onSelect(e.target.value)} aria-label="Chart instrument">
+          {SECURITIES.filter((s) => ['stock', 'etf'].includes(s.instrumentType ?? '') && s.symbol).map((s) => (
+            <option key={s.id} value={s.id}>{s.symbol}</option>
+          ))}
+        </select>
+      }
+    >
+      <PriceChart candles={candles} label={`${security?.symbol ?? securityId} daily candles`} />
+      <p className="muted small">{source === 'provider' ? note : `${note} Configure FINNHUB_API_KEY on the server (with candle access) to display provider candles. This selection also drives the trade ticket below.`}</p>
+    </Card>
+  )
+}
+
 export default function Brokerage() {
   const { engine, customerId, bump } = useStore()
   const [error, setError] = useState('')
@@ -258,6 +315,8 @@ export default function Brokerage() {
         </table>
         <p className="muted small">Market quotes are for reference. This is a practice brokerage account; orders and valuations are recorded locally and are not sent to a broker.</p>
       </Card>
+
+      <BrokerageChartCard securityId={securityId} onSelect={setSecurityId} />
 
       <div className="grid-2">
         <Card title="Funding" subtitle="Brokerage money moves only by explicit transfer — it never touches managed portfolios or FX">

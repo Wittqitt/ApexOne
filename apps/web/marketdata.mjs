@@ -1,5 +1,6 @@
 const API_ORIGIN = 'https://finnhub.io/api/v1'
 const CACHE_TTL_MS = 15_000
+const CANDLE_CACHE_TTL_MS = 300_000
 const REQUEST_TIMEOUT_MS = 6_000
 const MAX_REQUESTS_PER_MINUTE = 120
 const cache = new Map()
@@ -200,6 +201,87 @@ export function createMarketDataHandler({ symbols, fetchImpl = fetch, getApiKey 
         return true
       }
       openEventStream(response, [...allowed], getApiKey)
+      return true
+    }
+    if (url.pathname === '/api/marketdata/candles') {
+      if (request.method !== 'GET') {
+        json(response, 405, { error: 'method_not_allowed' })
+        return true
+      }
+      const symbol = (url.searchParams.get('symbol') ?? '').trim().toUpperCase()
+      const resolution = (url.searchParams.get('resolution') ?? 'D').trim()
+      const count = Math.min(Math.max(Math.round(Number(url.searchParams.get('count'))) || 120, 30), 500)
+      if (!allowed.has(symbol)) {
+        json(response, 404, { error: 'unknown_symbol' })
+        return true
+      }
+      if (!/^(1|5|15|30|60|D|W|M)$/.test(resolution)) {
+        json(response, 400, { error: 'invalid_resolution', message: 'resolution must be one of 1, 5, 15, 30, 60, D, W, M' })
+        return true
+      }
+      const ip = request.socket?.remoteAddress ?? 'local'
+      if (!allowRequest(ip)) {
+        json(response, 429, { error: 'rate_limited', message: 'Please wait before refreshing chart data.' })
+        return true
+      }
+      const apiKey = getApiKey()
+      if (!apiKey) {
+        json(response, 503, { error: 'market_data_not_configured', message: 'Set FINNHUB_API_KEY on the API server and restart it.' })
+        return true
+      }
+      const cacheKey = `candles:${symbol}:${resolution}:${count}`
+      const cached = cache.get(cacheKey)
+      if (cached && Date.now() - cached.fetchedAt < CANDLE_CACHE_TTL_MS) {
+        json(response, 200, cached.payload)
+        return true
+      }
+      const to = Math.floor(Date.now() / 1000)
+      const from = to - count * 86400
+      try {
+        const upstreamUrl = new URL(`${API_ORIGIN}/stock/candle`)
+        upstreamUrl.searchParams.set('symbol', symbol)
+        upstreamUrl.searchParams.set('resolution', resolution)
+        upstreamUrl.searchParams.set('from', String(from))
+        upstreamUrl.searchParams.set('to', String(to))
+        const upstream = await fetchImpl(upstreamUrl, {
+          headers: { 'X-Finnhub-Token': apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        })
+        if (!upstream.ok) {
+          json(response, upstream.status === 429 ? 503 : 502, {
+            error: upstream.status === 401 || upstream.status === 403 ? 'candles_not_entitled' : 'provider_unavailable',
+            message:
+              upstream.status === 401 || upstream.status === 403
+                ? 'The Finnhub account does not include historical candle access. The chart falls back to practice data.'
+                : 'The market data provider could not return candles. Try again shortly.',
+          })
+          return true
+        }
+        const data = await upstream.json()
+        if (data.s !== 'ok' || !Array.isArray(data.t) || data.t.length === 0) {
+          json(response, 404, { error: 'candles_unavailable', message: 'The provider returned no candles for this symbol and range.' })
+          return true
+        }
+        const candles = data.t
+          .map((t, i) => ({
+            time: t,
+            open: Number(data.o?.[i]),
+            high: Number(data.h?.[i]),
+            low: Number(data.l?.[i]),
+            close: Number(data.c?.[i]),
+            volume: Number(data.v?.[i] ?? 0),
+          }))
+          .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.open) && Number.isFinite(c.high) && Number.isFinite(c.low) && Number.isFinite(c.close) && c.low > 0)
+        if (candles.length === 0) {
+          json(response, 404, { error: 'candles_unavailable', message: 'The provider returned no usable candles.' })
+          return true
+        }
+        const payload = { symbol, resolution, provider: 'finnhub', candles }
+        cache.set(cacheKey, { fetchedAt: Date.now(), payload })
+        json(response, 200, payload)
+      } catch {
+        json(response, 502, { error: 'provider_unavailable', message: 'The market data provider could not be reached. Try again shortly.' })
+      }
       return true
     }
     const match = url.pathname.match(/^\/api\/marketdata\/([A-Za-z.]+)$/)

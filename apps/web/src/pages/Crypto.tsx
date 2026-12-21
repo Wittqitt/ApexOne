@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { PriceChart, type ChartCandle } from '../components/PriceChart.js'
 
 type Interval = '1' | '5' | '15' | '60' | 'D'
 type Category = 'spot' | 'linear'
@@ -39,56 +40,19 @@ async function loadCandles(category: Category, symbol: string, interval: Interva
   })).filter((bar: Candle) => Number.isFinite(bar.time) && [bar.open, bar.high, bar.low, bar.close].every(Number.isFinite)).reverse()
 }
 
-function CandleChart({ candles, interval }: { candles: Candle[]; interval: Interval }) {
-  const plot = useMemo(() => {
-    const width = 980, height = 410, left = 10, right = 920, top = 18, bottom = 336, volumeBottom = 394
-    const data = candles.slice(-100)
-    if (!data.length) return null
-    const min = Math.min(...data.map((bar) => bar.low)), max = Math.max(...data.map((bar) => bar.high))
-    const pad = (max - min || max * 0.005) * 0.08
-    const lo = min - pad, hi = max + pad, candleSpace = (right - left) / data.length
-    const y = (value: number) => top + ((hi - value) / (hi - lo)) * (bottom - top)
-    const maxVolume = Math.max(...data.map((bar) => bar.volume), 1)
-    const bars = data.map((bar, i) => ({
-      ...bar, x: left + i * candleSpace + candleSpace / 2,
-      wickY: y(bar.high), wickH: Math.max(1, y(bar.low) - y(bar.high)),
-      bodyY: y(Math.max(bar.open, bar.close)), bodyH: Math.max(1.5, Math.abs(y(bar.open) - y(bar.close))),
-      volumeY: volumeBottom - (bar.volume / maxVolume) * 48, volumeH: (bar.volume / maxVolume) * 48,
-    }))
-    return { width, height, left, right, top, bottom, volumeBottom, lo, hi, y, candleSpace, bars, data }
-  }, [candles])
-
-  if (!plot) return <div className="crypto-chart-empty">Waiting for market data…</div>
-  const last = plot.data[plot.data.length - 1]
-  const precision = last.close < 10 ? 4 : 2
-  const dateLabel = (time: number) => new Date(time).toLocaleString('en-US', interval === 'D' ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' })
-  return (
-    <div className="crypto-chart-wrap">
-      <div className="crypto-chart-legend"><b>OHLC</b><span>O {money(last.open, precision)}</span><span>H {money(last.high, precision)}</span><span>L {money(last.low, precision)}</span><span>C {money(last.close, precision)}</span></div>
-      <svg className="crypto-chart" viewBox={`0 0 ${plot.width} ${plot.height}`} role="img" aria-label="Live cryptocurrency candlestick chart">
-        {[0, 1, 2, 3, 4].map((i) => {
-          const yy = plot.top + (i * (plot.bottom - plot.top)) / 4
-          const value = plot.hi - ((plot.hi - plot.lo) * i) / 4
-          return <g key={i}><line x1={plot.left} x2={plot.right} y1={yy} y2={yy} className="crypto-gridline" /><text x={plot.right + 8} y={yy + 4} className="crypto-axis-label">{money(value, last.close < 10 ? 4 : 0)}</text></g>
-        })}
-        <line x1={plot.left} x2={plot.right} y1={plot.volumeBottom + 5} y2={plot.volumeBottom + 5} className="crypto-gridline" />
-        {plot.bars.map((bar, i) => {
-          const up = bar.close >= bar.open
-          const color = up ? '#19a978' : '#e45b6b'
-          const barWidth = Math.max(2, Math.min(8, plot.candleSpace * 0.62))
-          return <g key={`${bar.time}-${i}`}><line x1={bar.x} x2={bar.x} y1={bar.wickY} y2={bar.wickY + bar.wickH} stroke={color} strokeWidth="1.2" /><rect x={bar.x - barWidth / 2} y={bar.bodyY} width={barWidth} height={bar.bodyH} rx=".6" fill={color} /><rect x={bar.x - barWidth / 2} y={bar.volumeY} width={barWidth} height={bar.volumeH} fill={color} opacity=".36" /></g>
-        })}
-        {[0, 1, 2, 3, 4].map((i) => { const index = Math.min(plot.data.length - 1, Math.floor((i * (plot.data.length - 1)) / 4)); return <text key={i} x={plot.left + (index / Math.max(1, plot.data.length - 1)) * (plot.right - plot.left)} y="407" textAnchor={i === 0 ? 'start' : i === 4 ? 'end' : 'middle'} className="crypto-axis-label">{dateLabel(plot.data[index].time)}</text> })}
-      </svg>
-    </div>
-  )
-}
-
 export default function Crypto() {
   const [category, setCategory] = useState<Category>('spot')
   const [symbol, setSymbol] = useState('BTCUSDT')
   const [interval, setInterval] = useState<Interval>('5')
   const [candles, setCandles] = useState<Candle[]>([])
+  const chartCandles = useMemo<ChartCandle[]>(() => candles.map((bar) => ({
+    time: Math.floor(bar.time / 1000),
+    open: bar.open,
+    high: bar.high,
+    low: bar.low,
+    close: bar.close,
+    volume: bar.volume,
+  })), [candles])
   const [book, setBook] = useState<{ bids: Level[]; asks: Level[] }>({ bids: [], asks: [] })
   const [trades, setTrades] = useState<Trade[]>([])
   const [ticker, setTicker] = useState<Ticker | null>(null)
@@ -286,7 +250,7 @@ export default function Crypto() {
           <div className="crypto-panel crypto-chart-panel">
             <div className="crypto-panel-head"><div><strong>Price chart</strong><span>OHLC candles · volume</span></div><div className="crypto-timeframes">{INTERVALS.map((item) => <button key={item.id} className={interval === item.id ? 'active' : ''} onClick={() => setInterval(item.id)}>{item.label}</button>)}</div></div>
             {error && <div className="crypto-inline-error">{error}</div>}
-            <CandleChart candles={candles} interval={interval} />
+            <PriceChart candles={chartCandles} height={410} label="Live cryptocurrency candlestick chart" />
             <div className="crypto-chart-attribution">Source: Bybit public {category} market data · UTC</div>
           </div>
           <div className="crypto-panel crypto-trades-panel"><div className="crypto-panel-head"><div><strong>Recent trades</strong><span>Exchange prints</span></div></div><div className="crypto-table-scroll"><table className="crypto-table"><thead><tr><th>Price (USDT)</th><th>Size ({asset.base})</th><th className="right">Time</th></tr></thead><tbody>{trades.length ? trades.map((trade, i) => <tr key={`${trade.time}-${i}`}><td className={trade.side === 'Buy' ? 'up' : 'down'}>{money(trade.price, trade.price < 10 ? 4 : 2)}</td><td>{money(trade.size, 5)}</td><td className="right muted">{new Date(trade.time).toLocaleTimeString()}</td></tr>) : <tr><td colSpan={3} className="crypto-empty-row">Waiting for trades…</td></tr>}</tbody></table></div></div>
