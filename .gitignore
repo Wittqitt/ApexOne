@@ -2,3 +2,7 @@ node_modules/
 dist/
 .vibe/
 *.tsbuildinfo
+.env
+.env.*
+!.env.example
+!apps/web/.env.example

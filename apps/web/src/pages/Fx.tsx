@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { CurrencyPairDef } from '@apex/config'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
+import ProviderPracticePanel from '../components/ProviderPracticePanel.js'
 
 function fmtPriceMilli(milli: number, places = 4): string {
   return `$${(milli / 1000).toFixed(places)}`
@@ -49,6 +50,7 @@ export default function Fx() {
 
   return (
     <div className="page">
+      <ProviderPracticePanel provider="oanda" instruments={pairs.map((pair) => ({ value: `${pair.base}_${pair.quote}`, label: pair.name }))} />
       <div className="stat-grid">
         <Stat label="FX cash" value={fmt(valuation.cashMinor)} sub="free margin" />
         <Stat label="Margin used" value={fmt(valuation.marginUsedMinor)} sub={`${positions.length} open position${positions.length === 1 ? '' : 's'}`} />
@@ -88,7 +90,7 @@ export default function Fx() {
           <p className="muted small">Available in Apex Cash: {fmt(engine.balances(customerId).availableMinor)}</p>
         </Card>
 
-        <Card title="Trading ticket" subtitle={`Simulated market order · leverage ${selectedPair.major ? '50:1' : '20:1'} (US limits)`}>
+        <Card title="Trading ticket" subtitle={`Practice account · leverage ${selectedPair.major ? '50:1' : '20:1'} (configured account limit)`}>
           <div className="goal-form">
             <Field label="Pair">
               <select value={pairId} onChange={(e) => setPairId(e.target.value)}>
@@ -138,14 +140,14 @@ export default function Fx() {
           </div>
           <p className="muted small">
             Required margin on {fmt(toMinor(amount))} notional: {fmt(Math.round(toMinor(amount) / (selectedPair.major ? 50 : 20)))}. All
-            simulated pairs are USD-quoted.
+            practice pairs are USD-quoted.
           </p>
         </Card>
       </div>
 
       <Card
         title="Open positions"
-        subtitle="Live simulated prices, margin and floating P/L — risk monitoring and forced liquidation are handled by the Apex risk desk"
+        subtitle="Practice account prices, margin and floating P/L — risk monitoring and forced closeouts are handled by the Apex risk desk"
       >
         {positions.length === 0 && <p className="muted">No open FX positions.</p>}
         {positions.length > 0 && (
@@ -391,7 +393,7 @@ export default function Fx() {
         <Card title="Market intelligence" subtitle={`Client positioning on ${selectedPair.name} · upcoming economic events`}>
           <div className="stat-grid">
             <Stat label="Clients long" value={`${sentiment.longPct}%`} tone={sentiment.longPct >= sentiment.shortPct ? 'pos' : 'neg'} sub={`${sentiment.sampleSize} accounts`} />
-            <Stat label="Clients short" value={`${sentiment.shortPct}%`} tone={sentiment.shortPct > sentiment.longPct ? 'pos' : 'neg'} sub="simulated positioning" />
+            <Stat label="Clients short" value={`${sentiment.shortPct}%`} tone={sentiment.shortPct > sentiment.longPct ? 'pos' : 'neg'} sub="practice positioning" />
           </div>
           <div style={{ display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', margin: '10px 0' }}>
             <div style={{ flexBasis: `${sentiment.longPct}%`, background: 'var(--ok, #1a7f4b)' }} />
@@ -423,11 +425,11 @@ export default function Fx() {
               ))}
             </tbody>
           </table>
-          <p className="muted small">Current simulated day: {step}. High-impact releases can move prices sharply in this simulator.</p>
+          <p className="muted small">Current practice market day: {step}. High-impact releases can move account prices sharply.</p>
         </Card>
       </div>
 
-      <Card title="Trade history" subtitle="Every simulated FX open and close">
+      <Card title="Trade history" subtitle="FX opens and closes recorded in this practice account">
         {trades.length === 0 && <p className="muted">No FX trades yet.</p>}
         {trades.length > 0 && (
           <table className="tbl">

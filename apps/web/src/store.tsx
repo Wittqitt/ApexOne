@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ApexEngine, type ApexState, type OnboardingProfile, createDemoEngine } from '@apex/financial-core'
 
 const STATE_KEY = 'apex-shared-state-v1'
@@ -9,7 +9,10 @@ export type AuthStatus = 'home' | 'pending-review' | 'rejected' | 'active'
 interface StoreValue {
   engine: ApexEngine
   customerId: string
+  authUser: { id: string; email: string; status: string } | null
   status: AuthStatus
+  ready: boolean
+  syncStatus: 'connecting' | 'connected' | 'offline'
   version: number
   bump: () => void
   signIn: (email: string, password: string, totp?: string) => void
@@ -22,7 +25,14 @@ interface StoreValue {
 function loadSharedState(): ApexEngine {
   try {
     const raw = window.localStorage.getItem(STATE_KEY)
-    if (raw) return ApexEngine.fromState(JSON.parse(raw) as ApexState)
+    if (raw) {
+      const engine = ApexEngine.fromState(JSON.parse(raw) as ApexState)
+      for (const customer of engine.allCustomers()) {
+        if (customer.dateOfBirth) customer.dateOfBirth = undefined
+        if (customer.twoFactorEnabled) engine.setTwoFactor(customer.id, false)
+      }
+      return engine
+    }
   } catch {
     window.localStorage.removeItem(STATE_KEY)
   }
@@ -43,29 +53,137 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [instance, setInstance] = useState(() => ({ engine: loadSharedState() }))
   const [customerId, setCustomerId] = useState<string | null>(() => {
     try {
-      return window.localStorage.getItem(SESSION_KEY) || null
+      return window.sessionStorage.getItem(SESSION_KEY) || null
     } catch {
       return null
     }
   })
   const [version, setVersion] = useState(0)
+  const [authUser, setAuthUser] = useState<{ id: string; email: string; status: string } | null>(null)
+  const [ready, setReady] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting')
+  const remoteSnapshot = useRef<string | null>(null)
   const status = statusFor(instance.engine, customerId)
 
   useEffect(() => {
+    let active = true
+    void fetch('/api/auth/session', { credentials: 'same-origin', signal: AbortSignal.timeout(8_000) })
+      .then(async (response) => {
+        if (!response.ok) return
+        const payload = await response.json()
+        if (active && payload.authenticated && payload.user?.id && payload.user?.email) {
+          setAuthUser(payload.user)
+        }
+      })
+      .catch(() => { /* Auth is optional until the local identity provider and database are configured. */ })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
     try {
-      window.localStorage.setItem(STATE_KEY, JSON.stringify(instance.engine.exportState()))
-      if (customerId) window.localStorage.setItem(SESSION_KEY, customerId)
-      else window.localStorage.removeItem(SESSION_KEY)
+      const snapshot = JSON.stringify(instance.engine.exportState())
+      window.localStorage.setItem(STATE_KEY, snapshot)
+      if (customerId) window.sessionStorage.setItem(SESSION_KEY, customerId)
+      else window.sessionStorage.removeItem(SESSION_KEY)
+      if (!ready || snapshot === remoteSnapshot.current) return
+      void fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: JSON.parse(snapshot) as ApexState }),
+      }).then(async (response) => {
+        if (!response.ok) { setSyncStatus('offline'); return }
+        const result = await response.json()
+        if (result.state) remoteSnapshot.current = JSON.stringify(result.state)
+        setSyncStatus('connected')
+      }).catch(() => setSyncStatus('offline'))
     } catch {
       window.localStorage.removeItem(STATE_KEY)
     }
-  }, [instance, version, customerId])
+  }, [instance, version, customerId, ready])
+
+  useEffect(() => {
+    let active = true
+    const applyRemoteState = (state: ApexState) => {
+      const engine = ApexEngine.fromState(state)
+      for (const customer of engine.allCustomers()) {
+        if (customer.twoFactorEnabled) engine.setTwoFactor(customer.id, false)
+      }
+      remoteSnapshot.current = JSON.stringify(engine.exportState())
+      setInstance({ engine })
+    }
+
+    const bootstrap = async () => {
+      try {
+        const response = await fetch('/api/state', { signal: AbortSignal.timeout(8_000) })
+        if (!response.ok) throw new Error('Shared state API unavailable')
+        setSyncStatus('connected')
+        let payload = await response.json()
+        if (!payload.state) {
+          const initialized = await fetch('/api/state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ state: instance.engine.exportState() }),
+            signal: AbortSignal.timeout(8_000),
+          })
+          if (!initialized.ok) throw new Error('Unable to initialize shared state')
+          payload = await initialized.json()
+        }
+        if (!active || !payload.state) return
+        applyRemoteState(payload.state as ApexState)
+
+        const stream = new EventSource('/api/state/events')
+        stream.addEventListener('state', (event) => {
+          try {
+            const update = JSON.parse((event as MessageEvent).data)
+            if (active && update.state) {
+              applyRemoteState(update.state as ApexState)
+              setSyncStatus('connected')
+            }
+          } catch { /* ignore malformed state event */ }
+        })
+        stream.onopen = () => { if (active) setSyncStatus('connected') }
+        stream.onerror = () => { if (active) setSyncStatus('offline') }
+        const closeStream = () => stream.close()
+        window.addEventListener('beforeunload', closeStream, { once: true })
+      } catch {
+        // Local storage remains the fallback when the shared development API is unavailable.
+        if (active) setSyncStatus('offline')
+      } finally {
+        if (active) setReady(true)
+      }
+    }
+    void bootstrap()
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    const syncSharedState = (event: StorageEvent) => {
+      if (event.storageArea !== window.localStorage || event.key !== STATE_KEY) return
+      try {
+        const engine = event.newValue
+          ? ApexEngine.fromState(JSON.parse(event.newValue) as ApexState)
+          : createDemoEngine().engine
+        for (const customer of engine.allCustomers()) {
+          if (customer.twoFactorEnabled) engine.setTwoFactor(customer.id, false)
+        }
+        setInstance({ engine })
+        setVersion((value) => value + 1)
+      } catch {
+        return
+      }
+    }
+    window.addEventListener('storage', syncSharedState)
+    return () => window.removeEventListener('storage', syncSharedState)
+  }, [])
 
   const value = useMemo<StoreValue>(
     () => ({
       engine: instance.engine,
       customerId: customerId as string,
+      authUser,
       status,
+      ready,
+      syncStatus,
       version,
       bump: () => setVersion((v) => v + 1),
       signIn: (email, password, totp) => {
@@ -86,16 +204,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return
         }
       },
-      signOut: () => setCustomerId(null),
+      signOut: () => {
+        if (authUser) {
+          const csrfPair = document.cookie.split('; ').find((part) => /^(?:__Host-)?apex_csrf=/.test(part))
+          const csrfToken = csrfPair?.slice(csrfPair.indexOf('=') + 1)
+          if (csrfToken) {
+            void fetch('/api/auth/logout', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'X-CSRF-Token': decodeURIComponent(csrfToken) },
+            }).finally(() => {
+              setAuthUser(null)
+              setCustomerId(null)
+              window.location.assign('/api/auth/logout')
+            })
+          } else {
+            setAuthUser(null)
+            setCustomerId(null)
+            window.location.assign('/api/auth/logout')
+          }
+          return
+        }
+        setCustomerId(null)
+      },
       reset: () => {
         window.localStorage.removeItem(STATE_KEY)
-        window.localStorage.removeItem(SESSION_KEY)
+        window.sessionStorage.removeItem(SESSION_KEY)
         setInstance({ engine: createDemoEngine().engine })
         setCustomerId(null)
         setVersion((v) => v + 1)
       },
     }),
-    [instance, version, customerId, status],
+    [instance, version, customerId, authUser, status, ready, syncStatus],
   )
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
 }

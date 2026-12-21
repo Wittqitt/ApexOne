@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react'
 import { SECURITIES } from '@apex/config'
 import { useStore } from '../store.js'
 import { Card, Button, Stat, Field, ErrorText, Disclaimer, fmt, cls } from '../ui.js'
+import ProviderPracticePanel from '../components/ProviderPracticePanel.js'
 
 function fmtPrice(priceCents: number): string {
   return `$${(priceCents / 100).toFixed(2)}`
 }
 
-type LiveQuote = { symbol: string; price: number; currency?: string; marketTime?: number; fetchedAt: number }
+type LiveQuote = { symbol: string; priceMinor: number; currency: 'USD'; marketTime: number; fetchedAt: number; provider: string }
+type QuoteState = { status: 'live' | 'unavailable'; quote?: LiveQuote; error?: string }
 
 export default function Brokerage() {
   const { engine, customerId, bump } = useStore()
@@ -20,9 +22,10 @@ export default function Brokerage() {
   const [trailBps, setTrailBps] = useState('200')
   const [timeInForce, setTimeInForce] = useState<'gtc' | 'gtd'>('gtc')
   const [expiresIn, setExpiresIn] = useState('10')
-  const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({})
-  const [quoteStatus, setQuoteStatus] = useState<'loading' | 'live' | 'unavailable'>('loading')
+  const [quotes, setQuotes] = useState<Record<string, QuoteState>>({})
+  const [quoteStatus, setQuoteStatus] = useState<'loading' | 'live' | 'partial' | 'unavailable'>('loading')
   const [quoteError, setQuoteError] = useState('')
+  const [streamStatus, setStreamStatus] = useState<'offline' | 'connecting' | 'live' | 'reconnecting' | 'unavailable'>('connecting')
 
   const balance = engine.brokerageBalance(customerId)
   const valuation = engine.brokerageValue(customerId)
@@ -32,32 +35,59 @@ export default function Brokerage() {
   const watchlist = engine.watchlist(customerId)
   const tradable = engine.tradableSecurities()
   const step = engine.marketStep()
-  const instruments = tradable.filter((s) => ['stock', 'etf', 'bond'].includes(s.instrumentType ?? ''))
+  const instruments = tradable.filter((s) => ['stock', 'etf'].includes(s.instrumentType ?? '') && s.symbol)
 
   useEffect(() => {
     let active = true
     const load = async () => {
-      try {
-        const results = await Promise.all(instruments.filter((s) => s.symbol).map(async (s) => {
-          const response = await fetch(`/api/marketdata/${encodeURIComponent(s.symbol!)}?range=1d&interval=1m`)
-          if (!response.ok) throw new Error(`Quote request failed (${response.status})`)
+      const results = await Promise.all(instruments.map(async (s) => {
+        try {
+          const response = await fetch(`/api/marketdata/${encodeURIComponent(s.symbol!)}`)
           const payload = await response.json()
-          const result = payload?.chart?.result?.[0]
-          const price = result?.meta?.regularMarketPrice
-          if (typeof price !== 'number' || !Number.isFinite(price)) throw new Error(`No quote for ${s.symbol}`)
-          return [s.id, { symbol: s.symbol!, price, currency: result.meta.currency, marketTime: result.meta.regularMarketTime, fetchedAt: Date.now() }] as const
-        }))
-        if (active) { setQuotes(Object.fromEntries(results)); setQuoteStatus('live'); setQuoteError('') }
-      } catch (e) {
-        if (active) { setQuoteStatus('unavailable'); setQuoteError(e instanceof Error ? e.message : 'Quote feed unavailable') }
-      }
+          if (!response.ok) throw new Error(payload?.message || `Quote request failed (${response.status})`)
+          if (!Number.isSafeInteger(payload.priceMinor) || payload.priceMinor <= 0 || payload.currency !== 'USD' || typeof payload.marketTime !== 'number') {
+            throw new Error(`No current quote for ${s.symbol}`)
+          }
+          return { id: s.id, state: { status: 'live', quote: payload as LiveQuote } as QuoteState }
+        } catch (e) {
+          return { id: s.id, state: { status: 'unavailable', error: e instanceof Error ? e.message : 'Quote feed unavailable' } as QuoteState }
+        }
+      }))
+      if (!active) return
+      setQuotes((previous) => Object.fromEntries(results.map(({ id, state }) => [id, state.status === 'live' ? state : { ...state, quote: previous[id]?.quote }])))
+      const loaded = results.filter((result) => result.state.status === 'live').length
+      setQuoteStatus((previous) => previous === 'live' ? 'live' : loaded === 0 ? 'unavailable' : loaded === instruments.length ? 'live' : 'partial')
+      setQuoteError(results.find((result) => result.state.status === 'unavailable')?.state.error ?? '')
     }
     void load()
-    const timer = window.setInterval(load, 60_000)
-    return () => { active = false; window.clearInterval(timer) }
+    const stream = new EventSource('/api/marketdata/stream')
+    stream.addEventListener('status', (event) => {
+      try {
+        const status = JSON.parse((event as MessageEvent).data)
+        if (active && ['offline', 'connecting', 'live', 'reconnecting', 'unavailable'].includes(status.status)) {
+          setStreamStatus(status.status)
+          if (status.status === 'live') setQuoteError('')
+          if (status.status === 'unavailable') setQuoteError(status.message || 'Market data stream is not configured.')
+        }
+      } catch { /* ignore malformed stream status */ }
+    })
+    stream.addEventListener('quote', (event) => {
+      try {
+        const quote = JSON.parse((event as MessageEvent).data) as LiveQuote
+        const instrument = instruments.find((item) => item.symbol === quote.symbol)
+        if (!active || !instrument || !Number.isSafeInteger(quote.priceMinor) || quote.priceMinor <= 0) return
+        setQuotes((previous) => ({ ...previous, [instrument.id]: { status: 'live', quote } }))
+        setQuoteStatus('live')
+        setQuoteError('')
+      } catch { /* ignore malformed quote event */ }
+    })
+    stream.onerror = () => {
+      if (active) setStreamStatus((current) => current === 'unavailable' ? current : 'reconnecting')
+    }
+    return () => { active = false; stream.close() }
   }, [instruments.map((s) => `${s.id}:${s.symbol}`).join('|')])
 
-  const quotePriceCents = (id: string) => quotes[id] ? Math.round(quotes[id].price * 100) : engine.priceCents(id)
+  const quotePriceCents = (id: string) => quotes[id]?.quote?.priceMinor ?? engine.priceCents(id)
 
   const act = (fn: () => void) => {
     try {
@@ -73,6 +103,7 @@ export default function Brokerage() {
 
   return (
     <div className="page">
+      <ProviderPracticePanel provider="alpaca" assetClass="equity" instruments={instruments.map((security) => ({ value: security.symbol!, label: `${security.symbol} · ${security.name}` }))} />
       <div className="stat-grid">
         <Stat label="Brokerage cash" value={fmt(balance)} sub="settled funds" />
         <Stat label="Unsettled proceeds" value={fmt(valuation.unsettledMinor)} sub="sale proceeds settling T+1" />
@@ -86,17 +117,18 @@ export default function Brokerage() {
         />
       </div>
 
-      <Card title="Market board" subtitle="Yahoo Finance chart feed · refreshed every 60 seconds">
+      <Card title="Market board" subtitle="Finnhub real-time trade stream with initial quote snapshots">
         <div className={quoteStatus === 'live' ? 'banner-ok' : 'banner-warn'} style={{ marginBottom: 12 }}>
-          {quoteStatus === 'live' ? 'External market data loaded. Quotes may be delayed; check each exchange and provider terms.' : `External feed unavailable${quoteError ? `: ${quoteError}` : ''}. Showing simulated demo prices.`}
+          {quoteStatus === 'loading' ? 'Loading initial quotes and connecting to the real-time feed…' : streamStatus === 'live' ? 'Real-time Finnhub trade stream connected. Exchange data entitlements and redistribution rights must be confirmed before public production use.' : quoteStatus === 'live' || quoteStatus === 'partial' ? `Showing latest Finnhub quotes${streamStatus === 'reconnecting' ? ' · reconnecting to real-time feed' : ' · live stream unavailable'}${quoteError ? `: ${quoteError}` : ''}. Unavailable symbols use practice prices.` : `External quotes are unavailable${quoteError ? `: ${quoteError}` : '. Configure FINNHUB_API_KEY on the server to enable them.'} Showing practice prices.`}
         </div>
         <table className="tbl"><thead><tr><th>Symbol</th><th>Instrument</th><th>Venue</th><th className="right">Price</th><th>Quote time</th></tr></thead>
-          <tbody>{instruments.filter((s) => s.symbol).map((s) => {
-            const q = quotes[s.id]
-            return <tr key={s.id}><td><b>{s.symbol}</b></td><td>{s.name}</td><td className="muted">{s.exchange ?? '—'}</td><td className="right">{q ? `$${q.price.toFixed(2)}` : fmtPrice(engine.priceCents(s.id))}{!q && <span className="muted small"> · demo</span>}</td><td className="muted small">{q?.marketTime ? new Date(q.marketTime * 1000).toLocaleTimeString() : q ? 'Provider timestamp unavailable' : '—'}</td></tr>
+          <tbody>{instruments.map((s) => {
+            const state = quotes[s.id]
+            const q = state?.quote
+            return <tr key={s.id}><td><b>{s.symbol}</b></td><td>{s.name}</td><td className="muted">{s.exchange ?? '—'}</td><td className="right">{fmtPrice(q?.priceMinor ?? engine.priceCents(s.id))}{state?.status !== 'live' ? <span className="muted small"> · demo{q ? ' (last quote)' : ''}</span> : null}</td><td className="muted small">{q ? new Date(q.marketTime * 1000).toLocaleTimeString() : '—'}{state?.error ? <span className="quote-row-error"> · refresh failed</span> : null}</td></tr>
           })}</tbody>
         </table>
-        <p className="muted small">Quotes are for display only. Simulated orders and portfolio valuations continue to use the local simulator; no orders are sent to a broker.</p>
+        <p className="muted small">Market quotes are for reference. This is a practice brokerage account; orders and valuations are recorded locally and are not sent to a broker.</p>
       </Card>
 
       <div className="grid-2">
@@ -139,7 +171,7 @@ export default function Brokerage() {
               </select>
             </Field>
             {orderType === 'limit' || orderType === 'stop' ? (
-              <Field label={`Trigger price ($) — current ${fmtPrice(engine.priceCents(securityId))}`}>
+              <Field label={`Trigger price ($) — current ${fmtPrice(quotePriceCents(securityId))}`}>
                 <input type="number" step="0.01" min="0.01" value={trigger} onChange={(e) => setTrigger(e.target.value)} placeholder={(engine.priceCents(securityId) / 100).toFixed(2)} />
               </Field>
             ) : null}
@@ -200,8 +232,8 @@ export default function Brokerage() {
             </Button>
           </div>
           <p className="muted small">
-            Limit/stop orders rest until the market reaches your trigger (evaluated each simulated
-            day); trailing stops lock in gains by following the peak price down by your trail
+            Limit/stop orders rest until the market reaches your trigger (evaluated when the
+            practice market advances); trailing stops lock in gains by following the peak price down by your trail
             distance. Private-market sleeves are not tradable in the brokerage — they are only
             available inside managed mandates.
           </p>
@@ -242,7 +274,7 @@ export default function Brokerage() {
                 return (
                   <tr key={id}>
                     <td><b>{s.name}</b></td>
-                    <td className="right">{fmtPrice(engine.priceCents(id))}</td>
+                    <td className="right">{fmtPrice(quotePriceCents(id))}{quotes[id]?.status !== 'live' && <span className="muted small"> · demo</span>}</td>
                     <td>{s.liquid ? 'Yes' : 'No — private sleeve'}</td>
                     <td className="right">
                       <Button variant="ghost" onClick={() => act(() => engine.removeFromWatchlist(customerId, id))}>
@@ -257,7 +289,7 @@ export default function Brokerage() {
         )}
       </Card>
 
-      <Card title="Positions" subtitle="Self-directed holdings, separate from managed portfolios">
+      <Card title="Positions" subtitle="Self-directed practice holdings · separate from managed portfolios">
         {positions.length === 0 && <p className="muted">No positions yet — fund the account and place a buy order.</p>}
         {positions.length > 0 && (
           <table className="tbl">
@@ -327,7 +359,7 @@ export default function Brokerage() {
         )}
       </Card>
 
-      <Card title="Order history" subtitle="Every filled simulated order">
+      <Card title="Order history" subtitle="Orders recorded in this practice account">
         {orders.length === 0 && <p className="muted">No orders yet.</p>}
         {orders.length > 0 && (
           <table className="tbl">

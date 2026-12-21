@@ -1,140 +1,157 @@
 import React, { useState } from 'react'
 import { PACKAGES } from '@apex/config'
-import { useStore } from '../store.js'
-import { Button, Field, ErrorText } from '../ui.js'
+import { Donut } from '../charts.js'
+import { Button } from '../ui.js'
 import { OnboardingWizard } from './Onboarding.js'
 
-export default function Home() {
-  const { engine, signIn, bump } = useStore()
-  const [mode, setMode] = useState<'pitch' | 'signin' | 'apply'>('pitch')
-  const [email, setEmail] = useState('avery@example.com')
-  const [password, setPassword] = useState('')
-  const [totp, setTotp] = useState('')
-  const [error, setError] = useState('')
-  const needsTotp = engine
-    .allCustomers()
-    .some((c) => c.email === email.trim() && c.twoFactorEnabled)
+type HomeMode = 'home' | 'signin' | 'apply'
 
-  function submit() {
-    setError('')
-    try {
-      signIn(email, password, totp || undefined)
-      bump()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }
+const allocation = [
+  { name: 'Public equities', value: 45, color: '#173c37' },
+  { name: 'Fixed income', value: 35, color: '#54776a' },
+  { name: 'Real assets', value: 10, color: '#bd9e57' },
+  { name: 'Private credit', value: 5, color: '#a9b7a9' },
+  { name: 'Cash reserve', value: 5, color: '#d9ddd4' },
+]
 
+const pillars = [
+  { number: '01', title: 'Apex Cash', text: 'Keep uninvested money visible and accessible.' },
+  { number: '02', title: 'Apex Managed', text: 'Choose a mandate. Each package has its own portfolio.' },
+  { number: '03', title: 'Apex Brokerage', text: 'Follow listed securities in a separate account.' },
+  { number: '04', title: 'Retirement & FX', text: 'View specialist account types in the same workspace.' },
+]
+
+function Brand() {
   return (
-    <div className="home">
-      <header className="home-nav">
-        <div className="brand">
-          <span className="brand-mark">A</span>
-          <div>
-            <b>Apex One</b>
-            <span className="brand-sub">Wealth Management</span>
-          </div>
-        </div>
-        <div className="btn-row">
-          <Button variant="ghost" onClick={() => setMode('signin')}>Sign in</Button>
-          <Button variant="primary" onClick={() => setMode('apply')}>Open an account</Button>
+    <a className="home-brand" href="#top" aria-label="Apex One home">
+      <span className="home-brand-mark">A</span>
+      <span><b>Apex One</b><small>WEALTH, IN ONE VIEW</small></span>
+    </a>
+  )
+}
+
+function HeroIllustration() {
+  return (
+    <div className="hero-board" aria-label="Illustration of a diversified portfolio">
+      <div className="hero-board-top">
+        <div><span className="eyebrow">A CLEARER VIEW</span><b>One plan. Distinct accounts.</b></div>
+        <span className="board-menu" aria-hidden="true">•••</span>
+      </div>
+      <div className="hero-chart" aria-hidden="true">
+        <div className="chart-labels"><span>PUBLIC</span><span>PRIVATE</span><span>CASH</span></div>
+        <svg viewBox="0 0 520 210" role="presentation" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="apex-chart-fill" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="#739185" stopOpacity=".28" />
+              <stop offset="100%" stopColor="#739185" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {[40, 85, 130, 175].map((y) => <line key={y} x1="0" x2="520" y1={y} y2={y} stroke="#e8ebe5" strokeDasharray="4 6" />)}
+          <path d="M0 156 C35 146 48 162 79 138 S128 122 151 136 S193 115 220 119 S255 83 284 99 S330 71 359 85 S400 55 425 68 S474 32 520 42 L520 210 L0 210Z" fill="url(#apex-chart-fill)" />
+          <path d="M0 156 C35 146 48 162 79 138 S128 122 151 136 S193 115 220 119 S255 83 284 99 S330 71 359 85 S400 55 425 68 S474 32 520 42" fill="none" stroke="#31594d" strokeWidth="3" />
+          <circle cx="520" cy="42" r="5" fill="#c29d51" stroke="white" strokeWidth="3" />
+        </svg>
+        <div className="chart-foot"><span>Portfolio view</span><span>Illustrative · no performance data</span></div>
+      </div>
+      <div className="hero-board-bottom">
+        <div className="mini-stat"><span>One login</span><b>Every account</b></div>
+        <div className="mini-stat"><span>Cash stays</span><b>Yours to direct</b></div>
+        <span className="hero-seal" aria-hidden="true">A</span>
+      </div>
+    </div>
+  )
+}
+
+function Landing({ onSignIn, onApply }: { onSignIn: () => void; onApply: () => void }) {
+  return (
+    <div className="marketing-home" id="top">
+      <header className="marketing-nav">
+        <Brand />
+        <nav className="marketing-links" aria-label="Main navigation">
+          <a href="#approach">Our approach</a>
+          <a href="#accounts">Accounts</a>
+          <a href="#packages">Strategies</a>
+        </nav>
+        <div className="marketing-actions">
+          <Button variant="ghost" onClick={onSignIn}>Sign in</Button>
+          <Button onClick={onApply}>Get started <span aria-hidden="true">↗</span></Button>
         </div>
       </header>
 
-      {mode === 'apply' && <OnboardingWizard onCancel={() => setMode('pitch')} />}
+      <main>
+        <section className="marketing-hero">
+          <div className="hero-copy">
+            <span className="eyebrow"><i /> A MORE CONNECTED WAY TO BUILD WEALTH</span>
+            <h1>Your financial life,<br /><em>in better balance.</em></h1>
+            <p>Bring cash, managed portfolios, brokerage and retirement into one thoughtful view. Choose what to invest, and what to keep close.</p>
+            <div className="hero-ctas">
+              <Button onClick={onApply}>Explore Apex One <span aria-hidden="true">↗</span></Button>
+              <a className="text-link" href="#approach">See how it works <span aria-hidden="true">↓</span></a>
+            </div>
+            <div className="hero-note"><span className="note-icon">✳</span><span>Designed around your whole financial picture.<br /><b>Every account stays distinct.</b></span></div>
+          </div>
+          <HeroIllustration />
+          <div className="hero-index" aria-hidden="true"><span>01</span><i /> A MORE COMPLETE PICTURE</div>
+        </section>
 
-      {mode === 'signin' ? (
-        <section className="home-hero narrow">
-          <h1>Sign in to Apex One</h1>
-          <p className="muted">
-            Demo credentials: avery@example.com / demo1234. Two-factor codes are simulated — any 6 digits are accepted.
-          </p>
-          <div className="card sign-in-card">
-            <Field label="Email">
-              <input value={email} onChange={(e) => setEmail(e.target.value)} />
-            </Field>
-            <Field label="Password">
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </Field>
-            {needsTotp && (
-              <Field label="2FA code (6 digits)">
-                <input value={totp} onChange={(e) => setTotp(e.target.value)} maxLength={6} />
-              </Field>
-            )}
-            <ErrorText>{error}</ErrorText>
-            <Button onClick={submit} disabled={!password}>Sign in</Button>
-            <p className="muted small">
-              New to Apex One? <a href="#open-account" onClick={() => setMode('pitch')}>Open an account</a> — applications are
-              reviewed by the Apex onboarding team.
-            </p>
+        <section className="principle-strip" id="approach">
+          <p><span className="eyebrow">THE APEX APPROACH</span><b>Clarity for the whole journey.</b></p>
+          <div><span>01</span><b>One financial home</b><small>See each account together.</small></div>
+          <div><span>02</span><b>Room to choose</b><small>Allocate on your terms.</small></div>
+          <div><span>03</span><b>Built with intention</b><small>Understand the role of each piece.</small></div>
+        </section>
+
+        <section className="section-block accounts-section" id="accounts">
+          <div className="section-heading">
+            <div><span className="eyebrow">ONE ACCOUNT, MANY PURPOSES</span><h2>See how it all<br />fits together.</h2></div>
+            <p>Keep separate financial activities organized in one place, with cash, investments and goals easier to understand at a glance.</p>
+          </div>
+          <div className="account-map">
+            <div className="account-map-center"><span className="home-brand-mark">A</span><b>Apex One</b><small>Your financial home</small></div>
+            <div className="account-map-branches">
+              {pillars.map((p) => <article className="account-branch" key={p.number}><span>{p.number}</span><div><b>{p.title}</b><small>{p.text}</small></div><i aria-hidden="true">↗</i></article>)}
+            </div>
           </div>
         </section>
-      ) : (
-        <>
-          <section className="home-hero">
-            <h1>Build, manage and grow your wealth — from one account.</h1>
-            <p className="muted">
-              Professionally managed portfolios, self-directed brokerage, retirement accounts and FX trading,
-              unified with intelligent cash management. You decide how much stays in cash and how much is invested.
-            </p>
-            <div className="btn-row">
-              <Button variant="primary" onClick={() => setMode('apply')}>Open an account</Button>
-              <Button variant="ghost" onClick={() => setMode('signin')}>Sign in</Button>
-            </div>
-            <p className="muted small">
-              Prototype disclosure: Apex One is a simulated platform. No real money, custody, securities execution
-              or FX dealer services are provided.
-            </p>
-          </section>
 
-          <section className="home-grid" id="open-account">
-            <div className="card">
-              <h3>Apex Managed</h3>
-              <p className="muted small">Five professionally managed strategies with individual portfolios you own.</p>
-              <table className="tbl">
-                <thead>
-                  <tr><th>Package</th><th className="right">Minimum</th><th className="right">Fee</th></tr>
-                </thead>
-                <tbody>
-                  {PACKAGES.map((p) => (
-                    <tr key={p.id}>
-                      <td>{p.name}</td>
-                      <td className="right">${(p.minimumMinor / 100).toLocaleString('en-US')}</td>
-                      <td className="right">{p.feeBpsAnnual == null ? 'Custom' : `${(p.feeBpsAnnual / 100).toFixed(2)}%`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="card">
-              <h3>Everything else, in one place</h3>
-              <ul className="home-list">
-                <li><b>Apex Cash</b> — deposits with realistic collection holds, withdrawals reviewed by our operations team, interest-bearing sweep.</li>
-                <li><b>Apex Brokerage</b> — market, limit, stop and trailing-stop orders with T+1 settlement.</li>
-                <li><b>Apex Retirement</b> — Traditional, Roth, SEP and inherited IRAs with rollovers, beneficiaries and RMD tracking.</li>
-                <li><b>Apex FX</b> — major and minor pairs up to 50:1, margin monitoring, stop-outs, price alerts and client sentiment.</li>
-                <li><b>Apex Endowment Fund</b> — optional pooled endowment-style fund with quarterly liquidity windows.</li>
-                <li><b>Apex Wealth</b> — goals, projections and consolidated reporting with annual statements and CSV export.</li>
-              </ul>
-            </div>
-          </section>
+        <section className="section-block infographic-section">
+          <div className="infographic-card">
+            <div className="infographic-copy"><span className="eyebrow">A STRATEGY, MADE VISIBLE</span><h2>Understand what<br />you’re invested in.</h2><p>Every Apex Managed package has its own objective, allocation and risk profile. This example shows how one balanced mandate can combine different asset groups.</p><small>Illustrative target mix based on Apex Balanced. Not a recommendation or a representation of actual client holdings.</small></div>
+            <div className="allocation-graphic"><Donut items={allocation} size={196} thickness={25} centerBig="Balanced" centerSmall="illustrative mix" /><div className="allocation-caption"><span className="allocation-dot" /> Diversification across asset classes</div></div>
+          </div>
+          <div className="insight-cards">
+            <article><span className="eyebrow">CASH</span><b>Stay in control</b><p>Uninvested cash is shown separately from invested assets.</p><span className="insight-arrow">↗</span></article>
+            <article><span className="eyebrow">PORTFOLIOS</span><b>Keep ownership clear</b><p>Each managed package has an individual portfolio view.</p><span className="insight-arrow">↗</span></article>
+            <article><span className="eyebrow">REPORTING</span><b>See the full picture</b><p>Review balances, activity and progress across account types.</p><span className="insight-arrow">↗</span></article>
+          </div>
+        </section>
 
-          <section className="home-steps card">
-            <h3>Becoming a customer</h3>
-            <ol className="steps">
-              <li><b>Apply</b> — tell us about you, your finances and your objectives.</li>
-              <li><b>Identity verification</b> — a simulated KYC check of your document details.</li>
-              <li><b>Accept agreements</b> — account agreement, fee schedule, Form CRS and risk disclosures.</li>
-              <li><b>Review</b> — the Apex onboarding team reviews and approves your application.</li>
-              <li><b>Fund</b> — make your first deposit and choose your allocations.</li>
-            </ol>
-            <Button variant="gold" onClick={() => setMode('apply')}>Start your application</Button>
-          </section>
-        </>
-      )}
-      <footer className="home-foot muted small">
-        Apex One prototype · Simulated data only · Not an offer of financial services
-      </footer>
+        <section className="section-block strategy-section" id="packages">
+          <div className="section-heading"><div><span className="eyebrow">APEX MANAGED</span><h2>Find a strategy<br />that fits your goals.</h2></div><p>Explore the mandate, minimum and annual management fee for each simulated package. Allocations are optional and remain under your direction.</p></div>
+          <div className="strategy-grid">
+            {PACKAGES.map((p) => <article className="strategy-card" key={p.id}><div className="strategy-code">{p.code}</div><div className="strategy-meta"><span>{p.riskLevel} approach</span><span>{p.horizon}</span></div><h3>{p.name}</h3><p>{p.description}</p><div className="strategy-facts"><div><small>Starting allocation</small><b>${(p.minimumMinor / 100).toLocaleString('en-US')}</b></div><div><small>Annual fee</small><b>{p.feeBpsAnnual == null ? 'Custom' : `${(p.feeBpsAnnual / 100).toFixed(2)}%`}</b></div></div><button className="strategy-link" onClick={onApply}>View account options <span aria-hidden="true">↗</span></button></article>)}
+          </div>
+        </section>
+
+        <section className="closing-banner">
+          <div><span className="eyebrow">A MORE INTENTIONAL NEXT STEP</span><h2>Make room for<br /><em>the whole picture.</em></h2><p>Explore a connected wealth workspace designed to keep every part of your plan in view.</p></div>
+          <Button variant="gold" onClick={onApply}>Open an account <span aria-hidden="true">↗</span></Button>
+          <span className="closing-mark" aria-hidden="true">A</span>
+        </section>
+      </main>
+
+      <footer className="marketing-footer"><Brand /><p>Apex One is a simulated prototype. No real accounts, market execution, custody, banking or investment advisory services are provided.</p><span>© 2026 Apex One · For demonstration only</span></footer>
     </div>
   )
+}
+
+function SignIn({ onBack, onApply }: { onBack: () => void; onApply: () => void }) {
+  return <main className="auth-stage"><button className="auth-back" onClick={onBack}>← <span>Back to Apex One</span></button><section className="auth-card"><div className="auth-brand"><span className="home-brand-mark">A</span><span className="eyebrow">WELCOME BACK</span></div><h1>Sign in to your account.</h1><p className="auth-intro">Continue securely with Apex One sign-in.</p><Button type="button" onClick={() => window.location.assign('/api/auth/login')}>Continue with secure sign-in <span aria-hidden="true">↗</span></Button><p className="auth-switch">New to Apex One? <button onClick={onApply}>Explore account opening</button></p></section><p className="auth-disclosure">Authentication is handled securely by our identity provider.</p></main>
+}
+
+export default function Home() {
+  const [mode, setMode] = useState<HomeMode>('home')
+  if (mode === 'apply') return <div className="application-stage"><header className="application-nav"><Brand /><span className="application-safe-note">Prototype · no real identity documents collected</span></header><OnboardingWizard onCancel={() => setMode('home')} /></div>
+  if (mode === 'signin') return <SignIn onBack={() => setMode('home')} onApply={() => setMode('apply')} />
+  return <Landing onSignIn={() => setMode('signin')} onApply={() => setMode('apply')} />
 }

@@ -47,7 +47,6 @@ export interface OnboardingProfile {
   riskTolerance: 'conservative' | 'moderate' | 'aggressive'
   objectives: string
   documentType: string
-  ssnLast4: string
 }
 
 export interface AgreementRecord {
@@ -724,18 +723,16 @@ export class ApexEngine {
     if (!profile.name.trim() || !profile.email.trim()) {
       throw new ApexError('INVALID_AMOUNT', 'name and email are required')
     }
-    if (profile.ssnLast4.length !== 4 || !/\d{4}/.test(profile.ssnLast4)) {
-      throw new ApexError('INVALID_AMOUNT', 'identity document requires the last 4 digits of the SSN')
-    }
-    if ([...this.customers.values()].some((c) => c.email === profile.email)) {
+    const normalizedEmail = profile.email.trim().toLowerCase()
+    if ([...this.customers.values()].some((c) => c.email.toLowerCase() === normalizedEmail)) {
       throw new ApexError('INVALID_STATE', 'an account with this email already exists')
     }
     if (password.length < 8) throw new ApexError('INVALID_AMOUNT', 'password must be at least 8 characters')
     if (agreements.length === 0) throw new ApexError('INVALID_STATE', 'all agreements must be accepted')
     const customer: Customer = {
       id: this.id('cus'),
-      name: profile.name,
-      email: profile.email,
+      name: profile.name.trim(),
+      email: normalizedEmail,
       jurisdiction: profile.citizenship === 'US' ? 'US' : 'US',
       status: 'pending-review',
       dateOfBirth: profile.dateOfBirth,
@@ -744,12 +741,12 @@ export class ApexEngine {
     }
     this.customers.set(customer.id, customer)
     this.cashByCustomer.set(customer.id, this.id('cash'))
-    this.applications_.set(customer.id, profile)
+    this.applications_.set(customer.id, { ...profile, name: customer.name, email: normalizedEmail })
     this.agreements_.set(
       customer.id,
       agreements.map((type) => ({ type, version: '2025-prototype', acceptedAt: Date.now() })),
     )
-    this.credentials_.set(profile.email, String(hashSeed(`pw:${profile.email}:${password}`)))
+    this.credentials_.set(normalizedEmail, String(hashSeed(`pw:${normalizedEmail}:${password}`)))
     return customer
   }
 
@@ -780,7 +777,6 @@ export class ApexEngine {
         riskTolerance: 'moderate',
         objectives: '',
         documentType: '',
-        ssnLast4: '0000',
       },
       agreements: this.agreements_.get(customerId) ?? [],
     }
@@ -821,13 +817,15 @@ export class ApexEngine {
   setCredentials(customerId: string, password: string): void {
     const customer = this.customer(customerId)
     if (password.length < 8) throw new ApexError('INVALID_AMOUNT', 'password must be at least 8 characters')
-    this.credentials_.set(customer.email, String(hashSeed(`pw:${customer.email}:${password}`)))
+    const email = customer.email.toLowerCase()
+    this.credentials_.set(email, String(hashSeed(`pw:${email}:${password}`)))
   }
 
   authenticate(email: string, password: string, totpCode?: string): Customer {
-    const customer = [...this.customers.values()].find((c) => c.email === email)
+    const normalizedEmail = email.trim().toLowerCase()
+    const customer = [...this.customers.values()].find((c) => c.email.toLowerCase() === normalizedEmail)
     if (!customer) throw new ApexError('NOT_OWNER', 'invalid email or password')
-    if (this.credentials_.get(email) !== String(hashSeed(`pw:${email}:${password}`))) {
+    if (this.credentials_.get(normalizedEmail) !== String(hashSeed(`pw:${normalizedEmail}:${password}`))) {
       throw new ApexError('NOT_OWNER', 'invalid email or password')
     }
     if (customer.twoFactorEnabled) {
@@ -1970,7 +1968,7 @@ export class ApexEngine {
     engine.market.loadState(state.market)
     engine.ledger.loadState(state.ledger)
     engine.seq = state.seq
-    for (const c of state.customers) engine.customers.set(c.id, c)
+    for (const c of state.customers) engine.customers.set(c.id, { ...c, dateOfBirth: undefined })
     for (const [k, v] of state.cashByCustomer) engine.cashByCustomer.set(k, v)
     for (const a of state.managed) engine.managed.set(a.id, a)
     for (const [k, v] of state.managedByKey) engine.managedByKey.set(k, v)
@@ -1998,7 +1996,11 @@ export class ApexEngine {
     engine.indirectRollovers = [...state.indirectRollovers]
     engine.fxPositions_ = [...state.fxPositions]
     engine.fxTrades_ = [...state.fxTrades]
-    for (const [k, v] of state.applications ?? []) engine.applications_.set(k, v)
+    for (const [k, v] of state.applications ?? []) {
+      const profile = { ...v, address: '', dateOfBirth: '', documentType: 'not-collected' } as OnboardingProfile & { ssnLast4?: string }
+      delete profile.ssnLast4
+      engine.applications_.set(k, profile)
+    }
     for (const [k, v] of state.agreements ?? []) engine.agreements_.set(k, v)
     for (const [k, v] of state.credentials ?? []) engine.credentials_.set(k, v)
     engine.notifications_ = [...(state.notifications ?? [])]
@@ -2133,11 +2135,13 @@ export class ApexEngine {
     for (const acct of this.managed.values()) this.updateFeeBasis(acct)
   }
 
-  runMonth(customerId: string): MonthSummary {
+  runMonth(customerId: string, sharedMonthClockAdvanced = false): MonthSummary {
     this.assertCustomer(customerId)
     const days = 30
-    this.market.advance(days)
-    for (const acct of this.managed.values()) this.updateFeeBasis(acct)
+    if (!sharedMonthClockAdvanced) {
+      this.market.advance(days)
+      for (const acct of this.managed.values()) this.updateFeeBasis(acct)
+    }
     const step = this.market.currentStep()
 
     let incomeAccruedMinor = 0
@@ -2291,7 +2295,11 @@ export class ApexEngine {
   }
 
   runMonthForAll(): MonthSummary[] {
-    return [...this.customers.keys()].map((id) => this.runMonth(id))
+    const customerIds = [...this.customers.keys()]
+    if (customerIds.length === 0) return []
+    this.market.advance(30)
+    for (const acct of this.managed.values()) this.updateFeeBasis(acct)
+    return customerIds.map((id) => this.runMonth(id, true))
   }
 
   declareDistributions(customerId: string): DistributionRecord[] {

@@ -42,7 +42,7 @@ export default function Kyc() {
                 <td className="right">{fmt(app.profile.annualIncomeMinor)}</td>
                 <td>{app.profile.investmentExperience}</td>
                 <td>{app.profile.riskTolerance}</td>
-                <td className="small muted">{app.profile.documentType || '—'} · ••{app.profile.ssnLast4}</td>
+                <td className="small muted">Not collected in prototype</td>
                 <td>
                   <div className="btn-row" style={{ flexWrap: 'wrap', gap: 6 }}>
                     <Button onClick={() => act(app.customer.id, () => engine.approveApplication(app.customer.id))}>

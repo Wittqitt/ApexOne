@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { StoreProvider, useStore } from './store.js'
-import { fmt, cls } from './ui.js'
+import { fmt, cls, Button } from './ui.js'
 import Overview from './pages/Overview.js'
 import Cash from './pages/Cash.js'
 import Portfolios from './pages/Portfolios.js'
@@ -9,6 +9,7 @@ import Distributions from './pages/Distributions.js'
 import Wealth from './pages/Wealth.js'
 import Reports from './pages/Reports.js'
 import Brokerage from './pages/Brokerage.js'
+import Crypto from './pages/Crypto.js'
 import Retirement from './pages/Retirement.js'
 import Fx from './pages/Fx.js'
 import Activity from './pages/Activity.js'
@@ -25,6 +26,7 @@ const NAV = [
   { id: 'funds', label: 'Funds', icon: '🌐' },
   { id: 'distributions', label: 'Distributions', icon: '💸' },
   { id: 'brokerage', label: 'Brokerage', icon: '📈' },
+  { id: 'crypto', label: 'Digital Assets', icon: '₿' },
   { id: 'forex', label: 'Forex', icon: '💱' },
   { id: 'retirement', label: 'Retirement', icon: '🛡' },
   { id: 'activity', label: 'Activity', icon: '≡' },
@@ -83,6 +85,7 @@ function Shell() {
         {route === 'distributions' && <Distributions />}
         {route === 'reports' && <Reports />}
         {route === 'brokerage' && <Brokerage />}
+        {route === 'crypto' && <Crypto />}
         {route === 'retirement' && <Retirement />}
       </main>
     </div>
@@ -90,7 +93,10 @@ function Shell() {
 }
 
 function AuthGate() {
-  const { status } = useStore()
+  const { status, ready, authUser, signOut } = useStore()
+  if (authUser) return <main className="auth-stage"><section className="auth-card"><div className="auth-brand"><span className="home-brand-mark">A</span><span className="eyebrow">APEX ONE ACCOUNT</span></div><h1>You're signed in.</h1><p className="auth-intro">{authUser.email}</p><p className="auth-intro">Your identity is verified. Apex customer account data must be provisioned before financial account views are available.</p><Button variant="ghost" onClick={signOut}>Sign out</Button></section></main>
+  if (!ready && status === 'home') return <Home />
+  if (!ready) return <div className="market-data-loading" role="status"><span className="loading-mark">A</span><b>Connecting to Apex One</b><span>Your workspace will appear as soon as local state is ready.</span></div>
   if (status === 'active') return <Shell />
   if (status === 'pending-review' || status === 'rejected') return <Onboarding />
   return <Home />

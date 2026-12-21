@@ -25,8 +25,10 @@ const NAV = [
 
 function Shell() {
   const [route, setRoute] = useState('dashboard')
-  const { engine, version, bump, reset } = useStore()
+  const { engine, version, bump, reset, ready, syncStatus } = useStore()
   const customers = engine.allCustomers()
+
+  if (!ready) return <div className="market-data-loading">Connecting to shared Apex One state…</div>
 
   return (
     <div className="shell">
@@ -64,6 +66,7 @@ function Shell() {
             <button className="btn ghost" onClick={bump}>Refresh</button>
           </div>
         </header>
+        {syncStatus !== 'connected' && <div className="risk-banner warn">Shared signup state is {syncStatus}. Start or restart both customer and admin dev servers; new applications will not sync until the shared API reconnects.</div>}
         {route === 'dashboard' && <Dashboard go={setRoute} />}
         {route === 'kyc' && <Kyc />}
         {route === 'customers' && <Customers />}
