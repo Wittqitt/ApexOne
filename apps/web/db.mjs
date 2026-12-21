@@ -19,7 +19,7 @@ export function getPool() {
     poolInstance = new Pool({
       connectionString: databaseUrl,
       max: Number(process.env.DB_POOL_MAX || 10),
-      connectionTimeoutMillis: 5_000,
+      connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS || 10_000),
       idleTimeoutMillis: 30_000,
       application_name: 'apex-one-web',
       ...(process.env.DB_SSL === 'true' || urlWantsSsl
